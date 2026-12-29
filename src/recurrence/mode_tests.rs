@@ -193,7 +193,7 @@ fn plan(row: &Row, dates: bool) -> Plan {
 #[derive(Default)]
 struct Marks(Vec<(i64, i64, i64)>);
 impl Reached for Marks {
-    fn reached<S: Instants, I>(&mut self, period: i64, used: i64, start: i64, _: &Retained<S, I>) {
+    fn reached<I>(&mut self, period: i64, used: i64, start: i64, _: &Retained<I>) {
         self.0.push((period, used, start));
     }
 }

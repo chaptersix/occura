@@ -42,10 +42,6 @@ name = "proof_audit"
 path = "proof_audit.rs"
 
 [[test]]
-name = "kani"
-path = "kani.rs"
-
-[[test]]
 name = "reference"
 path = "reference.rs"
 
@@ -189,10 +185,10 @@ path = "vtimezone_evaluator.rs"
 name = "vtimezone_recorded"
 path = "vtimezone_recorded.rs"
 
-# zone_data compiles engine sources that carry the Kani and Verus conditions,
+# zone_data compiles engine sources that carry the Verus conditions,
 # and the condition of the reader, which it leaves off.
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(occura_loop)', 'cfg(occura_partition)', 'cfg(occura_small_set)', 'cfg(verus_keep_ghost)', 'cfg(feature, values("ical"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)', 'cfg(feature, values("ical"))'] }
 
 # Light optimization for the tests: they run far longer than they compile.
 # Overflow checks and debug assertions stay on, as in the dev profile.

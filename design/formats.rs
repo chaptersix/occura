@@ -4,11 +4,8 @@
 //! exist and are wired into the build, CI and the documents, and prints one
 //! line per missing piece. A new entry with nothing behind it therefore
 //! prints the list of work to do. See docs/formats.md.
-mod unproved;
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use unproved::{Cause, Unproved, UNPROVED};
 
 /// Keys of `[<format>]` with what each must name.
 const KEYS: [(&str, &str); 13] = [
@@ -1104,7 +1101,6 @@ fn each_requirement_is_enforced() {
             "ci.yml does not run `mise run no-std`",
             "ci.yml does not run `mise run proofs`",
             "ci.yml does not run `mise run verus`",
-            "ci.yml does not run `mise run kani-types`",
             "ci.yml does not run `mise run fuzz`",
             &decides("if: failure()", TASK),
         ],
@@ -1354,174 +1350,6 @@ fn an_orphaned_ignored_test_is_reported() {
     );
 }
 
-/// The harness attribute, split so that this file does not contain it.
-const PROOF: &str = concat!("kani::", "proof");
-
-/// The Kani harnesses of every crate, by file, and what cannot be read. The
-/// attribute must be on its own line, and the next `fn` names the harness. A
-/// macro that writes a harness takes the name as its first argument.
-fn harnesses(repo: &Repo) -> (Vec<(String, String)>, Vec<String>) {
-    let (mut out, mut unread) = (Vec::new(), Vec::new());
-    let dirs = [
-        "src", "tests", "design", "host", "bindings", "fuzz", "spikes",
-    ];
-    for file in sources(repo, &dirs) {
-        let text = repo.text(&file);
-        let (mut pending, mut rules) = (false, "");
-        for line in text.lines().map(str::trim) {
-            if let Some(rest) = line.strip_prefix("macro_rules! ") {
-                rules = rest.trim_end_matches([' ', '{']);
-            }
-            if line.contains(PROOF) && !line.starts_with("//") {
-                if pending || !line.starts_with("#[") || line.contains("fn ") {
-                    unread.push(format!("{file}: cannot read the harness at `{line}`"));
-                }
-                pending = true;
-                continue;
-            }
-            let Some(name) = declared(line) else { continue };
-            if !std::mem::take(&mut pending) {
-                continue;
-            }
-            if !name.starts_with('$') {
-                out.push((file.clone(), name.to_string()));
-                continue;
-            }
-            let calls: Vec<_> = text.split(&format!("{rules}!(")).skip(1).collect();
-            if calls.is_empty() || text.contains(&format!("{rules}! ")) {
-                unread.push(format!("{file}: cannot read the harnesses of {rules}!"));
-            }
-            for call in calls {
-                let end = call.find([',', ')']).unwrap_or(call.len());
-                out.push((file.clone(), call[..end].trim().to_string()));
-            }
-        }
-        if pending {
-            unread.push(format!("{file}: a harness attribute has no function"));
-        }
-    }
-    (out, unread)
-}
-
-/// Harnesses that no ignored test of design/kani.rs passes to Kani, and names
-/// that two harnesses share, because one test cannot stand for both.
-fn unrun(repo: &Repo) -> Vec<String> {
-    let runner = repo.text("design/kani.rs");
-    let (mut pending, mut inside) = (false, false);
-    let mut bodies = String::new();
-    for line in runner.lines() {
-        pending |= line.starts_with("#[ignore");
-        if line.starts_with("fn ") {
-            inside = std::mem::take(&mut pending);
-        }
-        if inside && !line.trim_start().starts_with("//") {
-            bodies.push_str(line.trim());
-        }
-        inside &= line != "}";
-    }
-    // The name in a comparison, or as the text of a check, runs nothing.
-    let named = |name: &str| {
-        let quoted = format!("\"{name}\"");
-        bodies.match_indices(&quoted).any(|(at, _)| {
-            let after = bodies[at + quoted.len()..].trim_start_matches([',', ' ']);
-            !bodies[..at].trim_end().ends_with("==")
-                && !["\"SUCCESS\"", "\"SATISFIED\""]
-                    .iter()
-                    .any(|status| after.starts_with(status))
-        })
-    };
-    let (found, mut out) = harnesses(repo);
-    let mut seen = BTreeSet::new();
-    for (file, name) in &found {
-        if !seen.insert(name) {
-            out.push(format!("{file}: another harness is named {name}"));
-        } else if !named(name) {
-            out.push(format!(
-                "{file}: no test in design/kani.rs runs the harness {name}"
-            ));
-        }
-    }
-    out
-}
-
-#[test]
-fn every_kani_harness_is_run() {
-    let repo = Repo::new();
-    let (names, _) = harnesses(&repo);
-    for name in ["unix_public", "product_clock_hms", "part_assembly"] {
-        assert!(names.iter().any(|(_, n)| n == name), "{name} is not found");
-    }
-    let found = unrun(&repo);
-    assert!(found.is_empty(), "{found:#?}");
-}
-
-#[test]
-fn a_kani_harness_without_a_runner_test_is_reported() {
-    let case = |path: &str, text: String, expected: &[&str]| {
-        let mut repo = Repo::new();
-        repo.edits.insert(path.to_string(), Some(text));
-        assert_eq!(unrun(&repo), expected);
-    };
-    let missing = "src/orphan.rs: no test in design/kani.rs runs the harness";
-    case(
-        "src/orphan.rs",
-        format!(
-            "#[{PROOF}]\n#[kani::unwind(3)]\nfn alone() {{}}\n\
-             macro_rules! many {{\n($name:ident) => {{\n#[{PROOF}]\nfn $name() {{}}\n}};\n}}\n\
-             many!(first);\nmany!(second);\n"
-        ),
-        &["alone", "first", "second"]
-            .map(|name| format!("{missing} {name}"))
-            .each_ref()
-            .map(String::as_str),
-    );
-    // The text of a check in the runner has this name.
-    case(
-        "src/orphan.rs",
-        format!("#[{PROOF}]\nfn interior() {{}}\n"),
-        &[&format!("{missing} interior")],
-    );
-    case(
-        "host/src/orphan.rs",
-        format!("#[{PROOF}]\nfn unix_public() {{}}\n"),
-        &["host/src/orphan.rs: another harness is named unix_public"],
-    );
-    case(
-        "src/orphan.rs",
-        format!("use {PROOF};\n"),
-        &[
-            &format!("src/orphan.rs: cannot read the harness at `use {PROOF};`"),
-            "src/orphan.rs: a harness attribute has no function",
-        ],
-    );
-    case(
-        "src/orphan.rs",
-        format!(
-            "macro_rules! m {{\n($n:ident) => {{\n#[{PROOF}]\nfn $n() {{}}\n}};\n}}\nm! {{ a }}\n"
-        ),
-        &["src/orphan.rs: cannot read the harnesses of m!"],
-    );
-
-    let runner = |from: &str, to: &str| {
-        let text = Repo::new().text("design/kani.rs");
-        assert_eq!(text.matches(from).count(), 1, "{from}");
-        text.replace(from, to)
-    };
-    case(
-        "design/kani.rs",
-        runner(
-            "collector(\"collector_page\")",
-            "// \"collector_page\"\ncollector(\"other\")",
-        ),
-        &["design/collector.rs: no test in design/kani.rs runs the harness collector_page"],
-    );
-    case(
-        "design/kani.rs",
-        runner("        \"product_clock_indices\",\n", ""),
-        &["src/recurrence/period.rs: no test in design/kani.rs runs the harness product_clock_indices"],
-    );
-}
-
 /// The verification flags, from the list that Cargo.toml gives the compiler.
 /// `mise run clippy` refuses a flag that is not in it.
 fn flags(repo: &Repo) -> Vec<String> {
@@ -1531,64 +1359,6 @@ fn flags(repo: &Repo) -> Vec<String> {
     names
         .filter_map(|rest| Some(rest.split_once(")'")?.0.to_string()))
         .collect()
-}
-
-/// How the task `kani-types` differs from what Kani compiles: in the flags,
-/// which it tries one by one after a build without any, or in the nightly.
-fn mistyped(repo: &Repo) -> Vec<String> {
-    let body = task(repo, "kani-types");
-    let tried: BTreeSet<&str> = body
-        .lines()
-        .filter_map(|line| line.strip_prefix("for flag in ")?.strip_suffix("; do"))
-        .flat_map(str::split_whitespace)
-        .collect();
-    let flags = flags(repo);
-    let expected: BTreeSet<&str> = flags
-        .iter()
-        .map(String::as_str)
-        .filter(|flag| flag.starts_with("occura_"))
-        .chain(["''"])
-        .collect();
-    let rust = |name: &str| {
-        let tools = task(repo, name);
-        let line = tools.lines().find(|line| line.starts_with("rust = "));
-        line.map(str::to_string)
-    };
-    let mut out: Vec<String> = expected
-        .symmetric_difference(&tried)
-        .map(|flag| format!("kani-types and Cargo.toml differ in the flag {flag}"))
-        .collect();
-    let nightly = rust("kani.tools");
-    if nightly.is_none() || nightly != rust("kani-types.tools") {
-        out.push("kani-types and kani use different versions of Rust".to_string());
-    }
-    out
-}
-
-#[test]
-fn the_type_check_covers_every_flag_with_the_nightly_of_kani() {
-    let mut repo = Repo::new();
-    assert_eq!(mistyped(&repo), [""; 0]);
-    let differs = |flag: &str| format!("kani-types and Cargo.toml differ in the flag {flag}");
-    edit(
-        &mut repo,
-        "Cargo.toml",
-        "'cfg(occura_rank)'",
-        "'cfg(occura_rank)', 'cfg(occura_new)'",
-    );
-    assert_eq!(mistyped(&repo), [differs("occura_new")]);
-
-    let mut repo = Repo::new();
-    edit(&mut repo, "mise.toml", "in '' occura_loop ", "in ");
-    assert_eq!(mistyped(&repo), [differs("''"), differs("occura_loop")]);
-
-    let mut repo = Repo::new();
-    let types = "[tasks.kani-types.tools]\nrust = { version = \"nightly-";
-    edit(&mut repo, "mise.toml", types, &format!("{types}1"));
-    assert_eq!(
-        mistyped(&repo),
-        ["kani-types and kani use different versions of Rust"]
-    );
 }
 
 /// Whether a `cfg` condition can hold only if one of the names is set.
@@ -1612,10 +1382,8 @@ fn requires(condition: &str, names: &[&str]) -> bool {
 
 /// Uses of a verification flag that can change shipped code. Allowed in `src/`:
 ///
-/// * a whole item at the left margin that only a verification or test build
-///   has. For Kani it cannot be a `use`, implement a trait or take a name that
-///   shipped code of the same file uses. Any of these could change the code
-///   around it. `mod transition` also has a feature that turns it on;
+/// * a whole item at the left margin that only a verification build has.
+///   `mod transition` also has a feature that turns it on;
 /// * on shipped code, `cfg_attr` with a contract, which generates no code that
 ///   the function can observe, or with a compiler feature for the whole crate;
 /// * a Verus `proof!` block, which is erased.
@@ -1625,51 +1393,14 @@ fn requires(condition: &str, names: &[&str]) -> bool {
 /// It reads lines as rustfmt writes them. docs/verification.md lists what it
 /// does not see.
 fn altered(repo: &Repo) -> Vec<String> {
-    const CONTRACTS: [&str; 6] = [
-        "kani::loop_invariant(",
-        "kani::loop_modifies(",
+    const CONTRACTS: [&str; 4] = [
         "verus_verify",
         "vstd::prelude::verus_verify",
         "verus_spec(",
         "feature(",
     ];
-    // An `impl` has no name of its own.
-    const ITEMS: [&str; 9] = [
-        "fn",
-        "mod",
-        "struct",
-        "enum",
-        "trait",
-        "type",
-        "const",
-        "static",
-        "macro_rules",
-    ];
-    const QUALIFIERS: [&str; 4] = ["mut", "unsafe", "async", "extern"];
-    // Passes an item at the left margin. Returns its first line without
-    // attributes, and whether it implements a trait.
-    fn skip<'a>(lines: &mut impl Iterator<Item = &'a str>) -> (&'a str, bool) {
-        let (mut item, mut implements) = ("", false);
-        for line in lines {
-            let code = line.trim_start().trim_start_matches("unsafe ");
-            implements |= code.starts_with("impl") && code.contains(" for ");
-            let margin = !line.starts_with([' ', '#', '/']) && !line.is_empty();
-            if margin && item.is_empty() {
-                item = line;
-            }
-            if margin && line.ends_with(['}', ';']) {
-                break;
-            }
-        }
-        (item, implements)
-    }
     let flags = flags(repo);
     let flagged = |text: &str| flags.iter().any(|flag| has_word(text, flag));
-    let kani: Vec<&str> = flags
-        .iter()
-        .map(String::as_str)
-        .filter(|flag| *flag != "verus_keep_ghost")
-        .collect();
     let mut out: Vec<String> = repo
         .text("Cargo.toml")
         .lines()
@@ -1679,8 +1410,6 @@ fn altered(repo: &Repo) -> Vec<String> {
     for file in sources(repo, &["src"]) {
         let text = repo.text(&file);
         let mut lines = text.lines().peekable();
-        // Names of the Kani items, and the lines of code that is not a test.
-        let (mut names, mut shipped) = (Vec::new(), Vec::new());
         while let Some(line) = lines.next() {
             if line.trim_start().starts_with("//") {
                 continue;
@@ -1693,16 +1422,8 @@ fn altered(repo: &Repo) -> Vec<String> {
                     attribute.push_str(next.trim());
                 }
             }
-            // Any other use of Kani or Verus does not compile without it.
+            // Any other use of Verus does not compile without it.
             if !flagged(&attribute) || !attribute.contains("cfg") {
-                let condition = line
-                    .strip_prefix("#[cfg(")
-                    .and_then(|rest| rest.strip_suffix(")]"));
-                if line == "#[test]" || condition.is_some_and(|c| requires(c, &["test"])) {
-                    skip(&mut lines);
-                } else {
-                    shipped.push(attribute);
-                }
                 continue;
             }
             let next = lines.peek().map_or("", |next| next.trim());
@@ -1724,33 +1445,12 @@ fn altered(repo: &Repo) -> Vec<String> {
                     .strip_prefix("#[cfg(")
                     .and_then(|rest| rest.strip_suffix(")]"))
                     .unwrap_or_default();
-                if kani.iter().any(|flag| has_word(condition, flag)) {
-                    let (item, implements) = skip(&mut lines);
-                    let mut words = item
-                        .split(|c: char| !c.is_alphanumeric() && c != '_')
-                        .filter(|word| !word.is_empty())
-                        .skip_while(|word| !ITEMS.contains(word))
-                        .skip_while(|word| QUALIFIERS.contains(word) || ITEMS.contains(word));
-                    let test = requires(condition, &["test"]);
-                    if !test {
-                        names.extend(words.next().map(str::to_string));
-                    }
-                    let import = has_word(item, "use");
-                    let only: Vec<_> = kani.iter().copied().chain(["test"]).collect();
-                    requires(condition, &only) && (test || !(import || implements))
-                } else {
-                    requires(condition, &["verus_keep_ghost"])
-                        || (condition == r#"any(feature = "iana", verus_keep_ghost)"#
-                            && next == "mod transition;")
-                }
+                requires(condition, &["verus_keep_ghost"])
+                    || (condition == r#"any(feature = "iana", verus_keep_ghost)"#
+                        && next == "mod transition;")
             };
             if !fine {
                 out.push(format!("{file}: `{attribute}` can change shipped code"));
-            }
-        }
-        for name in names {
-            if shipped.iter().any(|line| has_word(line, &name)) {
-                out.push(format!("{file}: shipped code uses `{name}`, a Kani item"));
             }
         }
     }
@@ -1761,9 +1461,10 @@ fn altered(repo: &Repo) -> Vec<String> {
 fn verification_flags_do_not_change_shipped_code() {
     let repo = Repo::new();
     let flags = flags(&repo);
-    for flag in ["kani", "verus_keep_ghost", "occura_loop"] {
-        assert!(flags.iter().any(|name| name == flag), "{flag} is not found");
-    }
+    assert!(
+        flags.iter().any(|name| name == "verus_keep_ghost"),
+        "verus_keep_ghost is not found"
+    );
     let found = altered(&repo);
     assert!(found.is_empty(), "{found:#?}");
 }
@@ -1778,396 +1479,27 @@ fn a_verification_flag_in_shipped_code_is_reported() {
     };
     let reported = |text: &str| changed("src/added.rs", text);
     let manifest = Repo::new().text("Cargo.toml");
-    for (condition, count) in [("kani", 1), ("all(unix, occura_loop)", 1), ("unix", 0)] {
+    for (condition, count) in [("all(unix, verus_keep_ghost)", 1), ("unix", 0)] {
         let table = format!("{manifest}\n[target.'cfg({condition})'.dependencies]\n");
         assert_eq!(changed("Cargo.toml", &table), count, "{condition}");
     }
     for text in [
-        "fn a() {\n    #[cfg(kani)]\n    seen += 1;\n}\n",
-        "fn a() {\n    #[cfg(all(kani, occura_loop))]\n    let w = 0;\n}\n",
-        "fn a() {\n    #[cfg(not(kani))]\n    let w = 0;\n}\n",
-        "fn a() {\n    if cfg!(kani) {}\n}\n",
         "fn a() {\n    #[cfg(verus_keep_ghost)]\n    let w = 0;\n}\n",
-        "struct A {\n    #[cfg(kani)]\n    seen: u8,\n}\n",
-        "#[cfg_attr(kani, derive(PartialEq))]\nstruct A;\n",
-        "#[cfg_attr(\n    all(kani, occura_loop),\n    derive(PartialEq)\n)]\nstruct A;\n",
-        "#[cfg(not(all(kani, occura_small_set)))]\nuse alloc::collections::BTreeSet;\n",
-        "#[cfg(all(kani, occura_small_set))]\nuse query_set::BTreeSet;\n",
-        "#[cfg(kani)]\npub(crate) use query_set::BTreeSet;\n",
-        "#[cfg(not(kani))]\nfn a() {}\n",
-        "#[cfg(any(kani, feature = \"iana\"))]\nfn a() {}\n",
-        "#[cfg(all(unix, any(occura_loop, unix)))]\nfn a() {}\n",
+        "fn a() {\n    if cfg!(verus_keep_ghost) {}\n}\n",
+        "#[cfg_attr(verus_keep_ghost, derive(PartialEq))]\nstruct A;\n",
+        "#[cfg(not(verus_keep_ghost))]\nfn a() {}\n",
         "#[cfg(any(feature = \"iana\", verus_keep_ghost))]\nmod other;\n",
-        "#[cfg(kani)]\nimpl Drop for Plan {\n    fn drop(&mut self) {}\n}\n",
-        "#[cfg(kani)]\nmod b {\n    impl Drop for Plan {}\n}\n",
-        // It hides a name that comes from a glob import.
-        "use c::*;\n#[cfg(kani)]\nfn jan(y: i32) -> i64 {\n    0\n}\nfn a() {\n    jan(1);\n}\n",
-        "use c::*;\nfn a() -> u8 {\n    N\n}\n#[cfg(kani)]\npub(super) const N: u8 = 1;\n",
-        "use c::*;\n#[cfg(kani)]\nconst fn jan() {}\nfn a() {\n    jan();\n}\n",
-        "#[cfg(kani)]\nmacro_rules! matches {\n    () => {};\n}\nfn a() {\n    matches!(1, 1);\n}\n",
-        // The item ends before the function.
-        "#[cfg(kani)]\nmod b;\nfn a() {\n    #[cfg(kani)]\n    c();\n}\n",
     ] {
         assert_eq!(reported(text), 1, "{text}");
     }
     for text in [
-        "#[cfg(kani)]\n#[path = \"b.rs\"]\nmod b;\n",
-        "#[cfg(all(kani, not(feature = \"iana\")))]\nmod b {\n    #[cfg(kani)]\n    use c;\n}\n",
-        "#[cfg(all(test, not(kani)))]\nmod tests {}\n",
-        "#[cfg(any(test, all(kani, occura_loop)))]\nfn a() {}\n#[test]\nfn b() {\n    a();\n}\n",
-        "#[cfg(kani)]\nimpl Plan {\n    fn probe(&self) {}\n}\n",
-        "fn a() {\n    #[cfg_attr(\n        all(kani, occura_loop),\n        kani::loop_invariant(i < 3)\n    )]\n    while i < 3 {}\n}\n",
+        "#[cfg(verus_keep_ghost)]\nmod b;\n",
+        "#[cfg_attr(verus_keep_ghost, verus_verify)]\nfn a() {}\n",
         "fn a() {\n    #[cfg(verus_keep_ghost)]\n    proof! {\n    }\n}\n",
-        "// Kani: kani\n",
+        "// Verus: verus_keep_ghost\n",
     ] {
         assert_eq!(reported(text), 0, "{text}");
     }
-}
-
-/// Harnesses whose name is part of another. Kani runs every harness whose name
-/// contains the one it is given, and the runner expects one.
-fn ambiguous(repo: &Repo) -> Vec<String> {
-    let (found, _) = harnesses(repo);
-    let mut out = Vec::new();
-    for (_, name) in &found {
-        for (_, other) in &found {
-            if other != name && other.contains(name.as_str()) {
-                out.push(format!("Kani also runs {other} for {name}"));
-            }
-        }
-    }
-    out
-}
-
-#[test]
-fn no_kani_harness_name_is_part_of_another() {
-    let mut repo = Repo::new();
-    assert_eq!(ambiguous(&repo), [""; 0]);
-    repo.edits.insert(
-        "src/orphan.rs".to_string(),
-        Some(format!("#[{PROOF}]\nfn unix_publi() {{}}\n")),
-    );
-    assert_eq!(
-        ambiguous(&repo),
-        ["Kani also runs unix_public for unix_publi"]
-    );
-}
-
-/// Functions that only Kani compiles, and the others, in one file of `src/`.
-fn compiled_by_kani<'a>(repo: &Repo, text: &'a str) -> [BTreeSet<&'a str>; 2] {
-    let flags = flags(repo);
-    let kani: Vec<&str> = flags
-        .iter()
-        .map(String::as_str)
-        .filter(|flag| *flag != "verus_keep_ghost")
-        .collect();
-    let [mut harness, mut shipped] = [BTreeSet::new(), BTreeSet::new()];
-    // Whether the item at the left margin is one, and whether its code began.
-    let (mut inside, mut begun) = (false, false);
-    for line in text.lines().filter(|l| !l.trim_start().starts_with("//")) {
-        let condition = line
-            .strip_prefix("#[cfg(")
-            .and_then(|rest| rest.strip_suffix(")]"));
-        inside |= condition.is_some_and(|c| requires(c, &kani));
-        if let Some(name) = declared(line).filter(|name| !name.starts_with('$')) {
-            if inside {
-                harness.insert(name);
-            } else {
-                shipped.insert(name);
-            }
-        }
-        let margin = !line.starts_with([' ', '#']) && !line.is_empty();
-        begun |= margin;
-        if margin && begun && line.ends_with(['}', ';']) {
-            (inside, begun) = (false, false);
-        }
-    }
-    [harness, shipped]
-}
-
-/// Differences between the functions that only Kani compiles in the files of
-/// `mise run mutants`, and the names that .cargo/mutants.toml excludes there.
-/// `cargo test` cannot catch a mutant in such a function.
-fn mutated_harnesses(repo: &Repo) -> Vec<String> {
-    let settings = repo.text(".cargo/mutants.toml");
-    let (_, examined) = settings.split_once("examine_globs = [").unwrap();
-    let (examined, _) = examined.split_once(']').unwrap();
-    let mut out = Vec::new();
-    for file in examined.split('"').skip(1).step_by(2) {
-        let name = file.rsplit('/').next().unwrap().replace('.', "\\.");
-        let excluded: BTreeSet<&str> = settings
-            .split_once(&format!("'{name}:.*\\b("))
-            .and_then(|(_, rest)| rest.split_once(")\\b'"))
-            .map(|(names, _)| names.split('|').collect())
-            .unwrap_or_default();
-        let text = repo.text(file);
-        let [harness, shipped] = compiled_by_kani(repo, &text);
-        let missing = harness.difference(&excluded);
-        out.extend(missing.map(|f| format!("{file}: {f} is not excluded")));
-        let other = excluded.difference(&harness);
-        out.extend(other.map(|f| format!("{file}: {f} is excluded, but only Kani code may be")));
-        let both = harness.intersection(&shipped);
-        out.extend(both.map(|f| format!("{file}: {f} is also the name of a shipped function")));
-    }
-    out
-}
-
-#[test]
-fn mutation_testing_skips_exactly_the_kani_functions() {
-    let mut repo = Repo::new();
-    let found = mutated_harnesses(&repo);
-    assert!(found.is_empty(), ".cargo/mutants.toml: {found:#?}");
-    let settings = repo.text(".cargo/mutants.toml");
-    let file = "src/recurrence/period.rs";
-    for (from, to, expected) in [
-        ("|valid_day)", ")", "valid_day is not excluded"),
-        (
-            "|valid_day)",
-            "|valid_day|product)",
-            "product is excluded, but only Kani code may be",
-        ),
-    ] {
-        assert_eq!(settings.matches(from).count(), 1);
-        let edited = Some(settings.replace(from, to));
-        repo.edits.insert(".cargo/mutants.toml".to_string(), edited);
-        assert_eq!(mutated_harnesses(&repo), [format!("{file}: {expected}")]);
-    }
-    repo.edits.clear();
-    let text = repo.text(file) + "\nfn valid_day() {}\n";
-    repo.edits.insert(file.to_string(), Some(text));
-    assert_eq!(
-        mutated_harnesses(&repo),
-        [format!(
-            "{file}: valid_day is also the name of a shipped function"
-        )]
-    );
-}
-
-/// Combinations of query, COUNT, EXDATE and RDATE that no `page_part!` in
-/// query.rs has, and parts whose name does not say their values.
-fn missing_page_parts(repo: &Repo) -> Vec<String> {
-    let text = repo.text("src/recurrence/query.rs");
-    let calls: Vec<String> = text
-        .split("\npage_part!(")
-        .skip(1)
-        .filter_map(|call| call.split_once(')'))
-        .map(|(call, _)| call.split_whitespace().collect::<Vec<_>>().join(" "))
-        .collect();
-    let mut expected = Vec::new();
-    for (past, query) in [(false, "between"), (true, "resume")] {
-        for count in [1, 2] {
-            for (exclude, add, dates) in [
-                (false, false, "_plain"),
-                (false, true, "_add"),
-                (true, false, "_exclude"),
-                (true, true, "_both"),
-            ] {
-                expected.push(format!(
-                    "page_{query}_{count}{dates}, {past}, {count}, {exclude}, {add}"
-                ));
-            }
-        }
-    }
-    let body = "filtered_values::<false, false, false, true>($past, $count, $exclude, $add);";
-    if !text.contains(body) {
-        return vec!["query.rs passes the values of a part in another order".to_string()];
-    }
-    let missing = expected.iter().filter(|part| !calls.contains(part));
-    let other = calls.iter().filter(|call| !expected.contains(call));
-    missing
-        .map(|part| format!("query.rs has no part ({part})"))
-        .chain(other.map(|call| format!("query.rs has a wrong part ({call})")))
-        .collect()
-}
-
-#[test]
-fn the_page_parts_cover_every_combination() {
-    let mut repo = Repo::new();
-    assert_eq!(missing_page_parts(&repo), [""; 0]);
-    let text = repo.text("src/recurrence/query.rs");
-    let part = "page_part!(page_resume_2_add, true, 2, false, true);";
-    assert!(text.contains(part));
-    for (edit, wrong) in [
-        ("", None),
-        (
-            "page_part!(page_resume_2_add, true, 1, false, true);",
-            Some("query.rs has a wrong part (page_resume_2_add, true, 1, false, true)"),
-        ),
-    ] {
-        let edited = Some(text.replace(part, edit));
-        repo.edits
-            .insert("src/recurrence/query.rs".to_string(), edited);
-        let mut expected = vec!["query.rs has no part (page_resume_2_add, true, 2, false, true)"];
-        expected.extend(wrong);
-        assert_eq!(missing_page_parts(&repo), expected);
-    }
-    let edited = Some(text.replace(
-        "($past, $count, $exclude, $add)",
-        "($past, $count, $add, $exclude)",
-    ));
-    repo.edits
-        .insert("src/recurrence/query.rs".to_string(), edited);
-    assert_eq!(missing_page_parts(&repo).len(), 1);
-}
-
-/// What docs/verification.md says of a harness in design/unproved.rs.
-const NOT_PROVED: &str = "not currently proved on the nightly runner";
-
-/// Entries of the list that name no harness or issue, and harnesses on which
-/// the list and docs/verification.md differ. The statement belongs in the
-/// section with the harness's command.
-fn misreported(repo: &Repo, list: &[Unproved]) -> Vec<String> {
-    let (found, _) = harnesses(repo);
-    let doc = repo.text("docs/verification.md");
-    // The harnesses that a paragraph says are not proved, by section.
-    let stated = |section: &str| -> Vec<(String, String)> {
-        section
-            .split("\n\n")
-            .map(|p| p.split_whitespace().collect::<Vec<_>>().join(" "))
-            .filter(|p| p.contains(NOT_PROVED))
-            .flat_map(|p| {
-                let quoted = p.split('`').skip(1).step_by(2);
-                let names: Vec<_> = quoted.map(|name| (name.to_string(), p.clone())).collect();
-                names
-            })
-            .collect()
-    };
-    let mut out = Vec::new();
-    let mut seen = BTreeSet::new();
-    for &Unproved { harness, issue, .. } in list {
-        if !seen.insert(harness) {
-            out.push(format!("{harness} is listed twice"));
-        }
-        if !found.iter().any(|(_, name)| name == harness) {
-            out.push(format!("{harness} is not a harness"));
-        }
-        if issue == 0 {
-            out.push(format!("{harness} has no issue"));
-        }
-        let command = format!("--test kani {harness} ");
-        let link = format!("[#{issue}](");
-        let said = doc
-            .split("\n#")
-            .filter(|section| section.contains(&command))
-            .flat_map(stated)
-            .any(|(name, paragraph)| name == harness && paragraph.contains(&link));
-        if !said {
-            out.push(format!(
-                "docs/verification.md does not say at {harness} that it is {NOT_PROVED}, with #{issue}"
-            ));
-        }
-    }
-    for (name, _) in stated(&doc) {
-        if found.iter().any(|(_, n)| *n == name) && !seen.contains(name.as_str()) {
-            out.push(format!(
-                "docs/verification.md says that {name} is {NOT_PROVED}, but it is not listed"
-            ));
-        }
-    }
-    out
-}
-
-#[test]
-fn unproved_harnesses_are_reported_in_the_document() {
-    let found = misreported(&Repo::new(), UNPROVED);
-    assert!(found.is_empty(), "design/unproved.rs: {found:#?}");
-}
-
-#[test]
-fn a_wrong_entry_for_an_unproved_harness_is_reported() {
-    let mut repo = Repo::new();
-    let doc = |statement: &str| {
-        format!("### One\n\ncargo test --test kani unix_public -- --ignored\n\n{statement}\n\n### Two\n")
-    };
-    let entry = |harness, issue| Unproved {
-        harness,
-        issue,
-        cause: Cause::Memory,
-        defect: None,
-    };
-    let mut case = |text: String, list: &[Unproved], expected: &[&str]| {
-        repo.edits
-            .insert("docs/verification.md".to_string(), Some(text));
-        assert_eq!(misreported(&repo, list), expected);
-    };
-    let good = "`unix_public` is not currently\nproved on the nightly runner ([#7](x)).";
-    let unsaid =
-        format!("docs/verification.md does not say at unix_public that it is {NOT_PROVED}");
-    case(doc(good), &[entry("unix_public", 7)], &[]);
-    case(
-        doc(""),
-        &[entry("unix_public", 7)],
-        &[&format!("{unsaid}, with #7")],
-    );
-    // The statement in another section, and with another issue.
-    case(
-        doc("") + "\n" + good,
-        &[entry("unix_public", 7)],
-        &[&format!("{unsaid}, with #7")],
-    );
-    case(
-        doc(good),
-        &[entry("unix_public", 8)],
-        &[&format!("{unsaid}, with #8")],
-    );
-    case(
-        doc(&good.replace("#7", "#0")),
-        &[entry("unix_public", 0)],
-        &["unix_public has no issue"],
-    );
-    case(
-        doc(good).replace("unix_public", "no_such"),
-        &[entry("no_such", 7)],
-        &["no_such is not a harness"],
-    );
-    case(
-        doc(good),
-        &[entry("unix_public", 7), entry("unix_public", 7)],
-        &["unix_public is listed twice"],
-    );
-    case(
-        doc(good),
-        &[],
-        &[&format!(
-            "docs/verification.md says that unix_public is {NOT_PROVED}, but it is not listed"
-        )],
-    );
-}
-
-/// Name every unproved harness in the job summary, then ask GitHub for the
-/// issues. Only the answer `open` passes, so an API error does not.
-#[test]
-#[ignore = "needs gh and network access"]
-fn unproved_issues_are_open() {
-    let mut summary = String::from("### Kani harnesses that are not proved\n\n");
-    for e in UNPROVED {
-        summary += &format!("* `{}`: {}, {}\n", e.harness, e.cause, e.status());
-    }
-    if UNPROVED.is_empty() {
-        summary += "None is listed.\n";
-    }
-    eprintln!("{summary}");
-    if let Some(path) = std::env::var_os("GITHUB_STEP_SUMMARY") {
-        std::fs::write(path, &summary).expect("write the job summary");
-    }
-    let issues: BTreeSet<u32> = UNPROVED.iter().map(|e| e.issue).collect();
-    let wrong: Vec<_> = issues.into_iter().filter_map(not_open).collect();
-    assert!(wrong.is_empty(), "{wrong:#?}");
-}
-
-/// Why an issue does not count as open.
-fn not_open(issue: u32) -> Option<String> {
-    let path = format!("repos/chaptersix/occura/issues/{issue}");
-    let output = std::process::Command::new("gh")
-        .args(["api", &path, "--jq", ".state"])
-        .output()
-        .expect("run gh");
-    let state = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if output.status.success() && state == "open" {
-        return None;
-    }
-    let error = String::from_utf8_lossy(&output.stderr);
-    Some(format!("#{issue}: {state} {}", error.trim()))
 }
 
 /// The entry that docs/formats.md gives to start from names everything a

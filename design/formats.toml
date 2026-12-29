@@ -10,13 +10,11 @@
 # other entry in those directories must belong to exactly one format.
 [shared]
 source = [
-  "src/recurrence/calendar",
   "src/recurrence/calendar.rs",
   "src/recurrence/context.rs",
   "src/recurrence/length.rs",
   "src/recurrence/mod.rs",
   "src/recurrence/preview.rs",
-  "src/recurrence/query_set.rs",
   "src/recurrence/query_time.rs",
   "src/recurrence/reason.rs",
   "src/recurrence/resolution.rs",

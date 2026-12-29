@@ -1,4 +1,4 @@
-//! Finite oracle shared by Kani and the core proof audit.
+//! Finite oracle shared by the collector tests and the core proof audit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decision {
     Budget,

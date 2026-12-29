@@ -13,7 +13,7 @@ impl super::Plan {
         steps: &mut Vec<(i64, i64, i64, usize)>,
         items: &mut Vec<i64>,
     ) -> Result<Vec<i64>, Error> {
-        fn read<S: Instants>(from: &Retained<S>, to: &mut Vec<i64>) {
+        fn read<I>(from: &Retained<I>, to: &mut Vec<i64>) {
             match from {
                 Retained::Point(t) => to.extend(t),
                 Retained::Page(set) => to.extend(set.iter()),
@@ -26,7 +26,7 @@ impl super::Plan {
             items: &'a mut Vec<i64>,
         }
         impl Reached for Trace<'_> {
-            fn reached<S: Instants>(&mut self, index: i64, used: i64, start: i64, out: &Retained<S>) {
+            fn reached<I>(&mut self, index: i64, used: i64, start: i64, out: &Retained<I>) {
                 read(out, self.items);
                 self.steps.push((index, used, start, self.items.len()));
                 assert!(self.steps.len() < self.most);

@@ -203,7 +203,7 @@ fn explicit_certificate() -> String {
 }
 
 // Translate only the finite result alphabet. All decisions come from the
-// same Rust functions called by the Kani harness, with work capped at two.
+// same Rust functions, with work capped at two.
 fn civil_certificate() -> String {
     use civil_oracle::{decision, policies, Decision};
     use std::fmt::Write;
@@ -347,7 +347,7 @@ fn collision_certificate() -> String {
     proof.push_str("end Occura.CollisionCertificate\n");
     proof
 }
-// Replay the native public API without the Kani date or set models.
+// Replay the native public API.
 // Emit observations only. Lean computes the expected page independently.
 fn native_pages(proof: &mut String) {
     use occura::recurrence::{Error, Instant, Limits, Schedule};
