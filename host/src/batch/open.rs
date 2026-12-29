@@ -119,7 +119,7 @@ impl Batch {
 
     /// For each row of a range, the position in it of the first row with the
     /// same schedule and cursor. Empty if no row repeats another.
-    pub(super) fn repeats(&self, range: Range<usize>, after: impl Fn(usize) -> i64) -> Vec<usize> {
+    pub(super) fn repeats(&self, range: Range<usize>, after: &dyn Fn(usize) -> i64) -> Vec<usize> {
         let n = range.len();
         let ids = self.rows[range].iter().enumerate();
         let mut keys: Vec<(usize, i64, usize)> = ids

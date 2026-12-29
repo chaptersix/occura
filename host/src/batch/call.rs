@@ -1,8 +1,8 @@
 use super::columns::{same, span, SHAPE};
 use super::{After, Answers, Batch, Due, Earliest, Effort, Entries, Groups, Pairs, Rows};
 use super::{CachedRows, ZoneCache, NO_ROW};
-use crate::{Detail, Handle, Occurrence, Status, Stop};
-use alloc::{collections::BinaryHeap, vec::Vec};
+use crate::{Detail, Handle, Status, Stop};
+use alloc::collections::BinaryHeap;
 use core::{
     ops::Range,
     sync::atomic::{AtomicBool, Ordering},
@@ -121,7 +121,7 @@ pub(super) fn next(
     let attempts = effort.rows(n);
     let mut done = 0;
     source.chunks(range.start..range.start + attempts, &mut |batch, rows| {
-        let first = batch.repeats(rows.clone(), |i| after.at(done + i));
+        let first = batch.repeats(rows.clone(), &|i| after.at(done + i));
         let base = done;
         for (i, row) in rows.enumerate() {
             if source.cancelled() {
@@ -145,71 +145,87 @@ pub(super) fn next(
     Ok(position(range.start, done, n))
 }
 
-/// The items that a call writes for its rows, in columns of one length.
+/// The columns that a call writes the items of its rows to. A trait object,
+/// so that [`write_pages`] is compiled once for all kinds of items.
 trait Table {
-    type Item: Copy;
+    /// The row of each item, with room for all items of the call.
     fn rows(&mut self) -> &mut [u64];
     /// Copy the items at `from` to `to`, without their rows.
     fn copy(&mut self, from: Range<usize>, to: usize);
-    /// Write items from `at`, without their rows.
-    fn write(&mut self, at: usize, items: &[Self::Item]);
+    /// Query a schedule and write its items from `at`, without their rows.
+    /// Returns how many, and whether there are more, or `None` if they do not
+    /// fit, and then writes nothing.
+    fn page(&mut self, handle: &Handle, at: usize) -> Result<Option<(usize, bool)>, Stop>;
 }
 
-impl Table for Pairs<'_> {
-    type Item = i64;
+/// A [`Table`] and what its rows are asked.
+struct Query<'a, C> {
+    columns: &'a mut C,
+    start: i64,
+    end: i64,
+    max_items: u32,
+    effort: u32,
+}
+
+impl Table for Query<'_, Pairs<'_>> {
     fn rows(&mut self) -> &mut [u64] {
-        self.row
+        self.columns.row
     }
     fn copy(&mut self, from: Range<usize>, to: usize) {
-        self.unix.copy_within(from, to);
+        self.columns.unix.copy_within(from, to);
     }
-    fn write(&mut self, at: usize, items: &[i64]) {
-        self.unix[at..at + items.len()].copy_from_slice(items);
+    fn page(&mut self, handle: &Handle, at: usize) -> Result<Option<(usize, bool)>, Stop> {
+        let page = handle.between(self.start, self.end, self.max_items, self.effort)?;
+        let out = self.columns.unix[at..].get_mut(..page.items.len());
+        Ok(out.map(|out| {
+            out.copy_from_slice(&page.items);
+            (out.len(), page.more.is_some())
+        }))
     }
 }
 
-impl Table for Entries<'_> {
-    type Item = Occurrence;
+impl Table for Query<'_, Entries<'_>> {
     fn rows(&mut self) -> &mut [u64] {
-        self.row
+        self.columns.row
     }
     fn copy(&mut self, from: Range<usize>, to: usize) {
-        self.key.copy_within(from.clone(), to);
-        self.start.copy_within(from.clone(), to);
-        self.end.copy_within(from, to);
+        self.columns.key.copy_within(from.clone(), to);
+        self.columns.start.copy_within(from.clone(), to);
+        self.columns.end.copy_within(from, to);
     }
-    fn write(&mut self, at: usize, items: &[Occurrence]) {
-        for (i, item) in items.iter().enumerate() {
-            self.key[at + i] = item.key;
-            self.start[at + i] = item.start;
-            self.end[at + i] = item.end;
+    fn page(&mut self, handle: &Handle, at: usize) -> Result<Option<(usize, bool)>, Stop> {
+        let page = handle.overlapping(self.start, self.end, self.max_items, self.effort)?;
+        let len = page.items.len();
+        if len > self.columns.row.len() - at {
+            return Ok(None);
         }
+        for (i, item) in page.items.iter().enumerate() {
+            self.columns.key[at + i] = item.key;
+            self.columns.start[at + i] = item.start;
+            self.columns.end[at + i] = item.end;
+        }
+        Ok(Some((len, page.more.is_some())))
     }
 }
 
-/// The page of one row for `write_pages`: its items, and whether there are
-/// more.
-type Items<T> = Result<(Vec<T>, bool), Stop>;
-
-/// Write the page of each row of `range` into `table`, which has `room` items
-/// in every column, after its arguments have been checked.
-fn write_pages<T: Table>(
+/// Write the page of each row of `range` into `table`, which has as many items
+/// in every column as it has rows, after its arguments have been checked.
+fn write_pages(
     source: &dyn Source,
     range: Range<usize>,
     effort: Effort,
     out: &mut Due<'_>,
-    table: &mut T,
-    room: usize,
-    query: impl Fn(&Handle) -> Items<T::Item>,
+    table: &mut dyn Table,
 ) -> (usize, Option<usize>) {
     let n = range.len();
+    let room = table.rows().len();
     out.status.fill(Status::NotAttempted.code());
     out.reason.fill(0);
     out.more.fill(false);
     let attempts = effort.rows(n);
     let (mut done, mut used) = (0, 0);
     source.chunks(range.start..range.start + attempts, &mut |batch, rows| {
-        let first = batch.repeats(rows.clone(), |_| 0);
+        let first = batch.repeats(rows.clone(), &|_| 0);
         let base = done;
         for (i, row) in rows.enumerate() {
             if source.cancelled() {
@@ -232,16 +248,15 @@ fn write_pages<T: Table>(
                 out.reason[done] = out.reason[base + f];
                 out.more[done] = out.more[base + f];
             } else {
-                let page = batch.handle(row).and_then(&query);
+                let page = batch.handle(row).and_then(|h| table.page(h, used));
                 let codes = codes(&page);
-                let (items, more) = page.unwrap_or((Vec::new(), false));
-                if items.len() > room - used {
-                    return false;
-                }
-                let to = used + items.len();
-                table.write(used, &items);
-                table.rows()[used..to].fill(number);
-                used = to;
+                let (len, more) = match page {
+                    Ok(Some(page)) => page,
+                    Ok(None) => return false,
+                    Err(_) => (0, false),
+                };
+                table.rows()[used..used + len].fill(number);
+                used += len;
                 (out.status[done], out.reason[done]) = codes;
                 out.more[done] = more;
             }
@@ -274,11 +289,14 @@ pub(super) fn due(
     let room = pairs.row.len();
     same(room, [pairs.unix.len()])?;
     fits(max_items, room)?;
-    let query = |h: &Handle| {
-        let page = h.between(window.start, window.end, max_items, effort.row)?;
-        Ok((page.items, page.more.is_some()))
+    let mut table = Query {
+        columns: pairs,
+        start: window.start,
+        end: window.end,
+        max_items,
+        effort: effort.row,
     };
-    Ok(write_pages(source, range, effort, out, pairs, room, query))
+    Ok(write_pages(source, range, effort, out, &mut table))
 }
 
 pub(super) fn spans(
@@ -298,13 +316,14 @@ pub(super) fn spans(
         [entries.key.len(), entries.start.len(), entries.end.len()],
     )?;
     fits(max_items, room)?;
-    let query = |h: &Handle| {
-        let page = h.overlapping(window.start, window.end, max_items, effort.row)?;
-        Ok((page.items, page.more.is_some()))
+    let mut table = Query {
+        columns: entries,
+        start: window.start,
+        end: window.end,
+        max_items,
+        effort: effort.row,
     };
-    Ok(write_pages(
-        source, range, effort, out, entries, room, query,
-    ))
+    Ok(write_pages(source, range, effort, out, &mut table))
 }
 
 pub(super) fn earliest(

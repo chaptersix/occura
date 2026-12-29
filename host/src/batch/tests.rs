@@ -113,9 +113,9 @@ fn repeats_need_an_equal_cursor() {
     with_rows(&[row; 5], |rows| {
         let batch = rows.open();
         let cursors = [5, 7, 5, 9, 7];
-        assert_eq!(batch.repeats(0..5, |i| cursors[i]), [0, 1, 0, 3, 1]);
+        assert_eq!(batch.repeats(0..5, &|i| cursors[i]), [0, 1, 0, 3, 1]);
         // Positions count from the start of the range.
-        assert_eq!(batch.repeats(1..5, |i| cursors[i + 1]), [0, 1, 2, 0]);
+        assert_eq!(batch.repeats(1..5, &|i| cursors[i + 1]), [0, 1, 2, 0]);
     });
 }
 
