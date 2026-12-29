@@ -1,7 +1,9 @@
 use crate::{Detail, Format, NamedPolicy, Status, Stop};
 use alloc::{boxed::Box, vec::Vec};
+use core::fmt;
 use core::ops::Range;
 use occura::recurrence::cron::{Cron, CronPlan};
+use occura::recurrence::temporal::SpecPlan;
 #[cfg(feature = "ical")]
 use occura::recurrence::Series;
 use occura::recurrence::{
@@ -13,9 +15,70 @@ use occura::recurrence::{
 enum Query {
     Rule(Box<Plan>),
     Cron(CronPlan),
+    /// A trait object, so that a build without
+    /// [`open_temporal_spec`](crate::open_temporal_spec), as the WebAssembly
+    /// modules are, does not link the Temporal engine.
+    Temporal(Box<dyn Temporal>),
     /// An event of a calendar file.
     #[cfg(feature = "ical")]
     Series(Box<Series>),
+}
+
+/// The queries of [`SpecPlan`] that a handle makes.
+trait Temporal:
+    fmt::Debug + Send + Sync + core::panic::UnwindSafe + core::panic::RefUnwindSafe
+{
+    fn next(&self, after: Instant, work: usize) -> Result<Next, Error>;
+    fn matches(&self, at: Instant, work: usize) -> Result<bool, Error>;
+    fn between(&self, window: Range<Instant>, limits: Limits) -> Result<engine::Page, Error>;
+    fn resume(
+        &self,
+        window: Range<Instant>,
+        last: Instant,
+        limits: Limits,
+    ) -> Result<engine::Page, Error>;
+    fn end_of(&self, start: Instant, work: usize) -> Result<Option<Instant>, Error>;
+    fn overlapping(&self, window: Range<Instant>, limits: Limits) -> Result<engine::Spans, Error>;
+    fn resume_overlapping(
+        &self,
+        window: Range<Instant>,
+        last: (Instant, Instant),
+        limits: Limits,
+    ) -> Result<engine::Spans, Error>;
+}
+
+impl Temporal for SpecPlan {
+    fn next(&self, after: Instant, work: usize) -> Result<Next, Error> {
+        self.next(after, work)
+    }
+    fn matches(&self, at: Instant, work: usize) -> Result<bool, Error> {
+        self.matches(at, work)
+    }
+    fn between(&self, window: Range<Instant>, limits: Limits) -> Result<engine::Page, Error> {
+        self.between(window, limits)
+    }
+    fn resume(
+        &self,
+        window: Range<Instant>,
+        last: Instant,
+        limits: Limits,
+    ) -> Result<engine::Page, Error> {
+        self.resume(window, last, limits)
+    }
+    fn end_of(&self, start: Instant, work: usize) -> Result<Option<Instant>, Error> {
+        self.end_of(start, work)
+    }
+    fn overlapping(&self, window: Range<Instant>, limits: Limits) -> Result<engine::Spans, Error> {
+        self.overlapping(window, limits)
+    }
+    fn resume_overlapping(
+        &self,
+        window: Range<Instant>,
+        last: (Instant, Instant),
+        limits: Limits,
+    ) -> Result<engine::Spans, Error> {
+        self.resume_overlapping(window, last, limits)
+    }
 }
 
 /// An open schedule. It owns its compiled plan and never changes.
@@ -61,6 +124,7 @@ macro_rules! with_plan {
         match &$handle.0 {
             Query::Rule($plan) => $body,
             Query::Cron($plan) => $body,
+            Query::Temporal($plan) => $body,
             #[cfg(feature = "ical")]
             Query::Series($plan) => $body,
         }
@@ -139,7 +203,7 @@ pub(crate) fn open_in<'z>(
 }
 
 /// A length that can be attached: a DURATION line can also write zero.
-fn positive(text: &str) -> Result<Length, Error> {
+pub(crate) fn positive(text: &str) -> Result<Length, Error> {
     match text.parse()? {
         zero if zero == Length::exact(0) => Err(Error::Invalid(Reason::ZeroLength)),
         length => Ok(length),
@@ -175,12 +239,14 @@ impl Handle {
     /// # Errors
     ///
     /// Besides faults, [`Status::Exhausted`] reports that there is none, and
-    /// [`Status::Unsupported`] with [`Detail::PreviousQuery`] an RRULE format
-    /// or a row of a calendar file.
+    /// [`Status::Unsupported`] with [`Detail::PreviousQuery`] an RRULE format,
+    /// a Temporal spec or a row of a calendar file.
     pub fn previous(&self, before: i64, effort: u32) -> Result<i64, Stop> {
         let before = Instant::from_unix(before)?;
         match &self.0 {
-            Query::Rule(_) => Err(Stop::new(Status::Unsupported, Detail::PreviousQuery)),
+            Query::Rule(_) | Query::Temporal(_) => {
+                Err(Stop::new(Status::Unsupported, Detail::PreviousQuery))
+            }
             Query::Cron(plan) => found(plan.previous(before, effort as usize)?),
             #[cfg(feature = "ical")]
             Query::Series(_) => Err(Stop::new(Status::Unsupported, Detail::PreviousQuery)),
@@ -243,6 +309,7 @@ impl Handle {
         let end = match &self.0 {
             Query::Rule(plan) => plan.end_of(start, effort as usize)?,
             Query::Cron(plan) => plan.end_of(start, effort as usize)?,
+            Query::Temporal(plan) => plan.end_of(start, effort as usize)?,
             #[cfg(feature = "ical")]
             Query::Series(_) => return Err(Stop::new(Status::Unsupported, Detail::EndQuery)),
         };
@@ -337,6 +404,12 @@ impl From<engine::Spans> for Spans {
                 .more()
                 .map(|(start, key)| (start.unix_seconds(), key.unix_seconds())),
         }
+    }
+}
+
+impl Handle {
+    pub(crate) fn temporal(plan: SpecPlan) -> Self {
+        Self(Query::Temporal(Box::new(plan)))
     }
 }
 
