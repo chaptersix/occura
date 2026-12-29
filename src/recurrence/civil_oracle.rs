@@ -1,4 +1,4 @@
-//! Shared by the bounded Rust checks and the Lean proof audit.
+//! Used by the Lean proof audit.
 //! Work beyond two debits cannot change this single-candidate query.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decision {

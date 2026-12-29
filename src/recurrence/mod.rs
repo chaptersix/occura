@@ -8,10 +8,6 @@ mod calendar;
 mod context;
 pub mod cron;
 pub use context::{Context, Profile, ZoneDiff};
-#[cfg(all(kani, occura_small_set))]
-mod civil_oracle;
-#[cfg(all(kani, occura_small_set))]
-mod filtered_oracle;
 mod period;
 mod plan;
 pub use plan::Plan;

@@ -1,11 +1,5 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 #![no_std]
-#![cfg_attr(kani, feature(ascii_char))]
-#![cfg_attr(all(kani, occura_partition), feature(allocator_api))]
-#![cfg_attr(
-    all(kani, any(occura_loop, occura_rank)),
-    feature(stmt_expr_attributes, proc_macro_hygiene)
-)]
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 

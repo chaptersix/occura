@@ -2,7 +2,7 @@
 use super::{
     elapsed::Steps,
     period::Grid,
-    query::{Instants, Reached, Retained},
+    query::{Reached, Retained},
     resolution::{Gap, Overlap, Policy, SubDaily},
     Error, Instant, IntoQueryTime, Limits, Plan, Reason, Zone,
 };
@@ -236,7 +236,7 @@ struct Trail {
     cap: usize,
 }
 impl Trail {
-    fn mark<S: Instants, I>(&mut self, period: i64, used: i64, start: i64, out: &Retained<S, I>) {
+    fn mark<I>(&mut self, period: i64, used: i64, start: i64, out: &Retained<I>) {
         // The final last item is at least the present one or an image of a
         // label not yet visited.
         let last = out.last_item(self.cap);
@@ -287,13 +287,7 @@ impl Reached for Option<Trail> {
     fn spacing(&self) -> Option<i64> {
         self.as_ref().map(Trail::spacing)
     }
-    fn reached<S: Instants, I>(
-        &mut self,
-        period: i64,
-        used: i64,
-        start: i64,
-        out: &Retained<S, I>,
-    ) {
+    fn reached<I>(&mut self, period: i64, used: i64, start: i64, out: &Retained<I>) {
         if let Some(trail) = self {
             trail.mark(period, used, start, out);
         }
@@ -456,7 +450,7 @@ impl Plan {
     }
 }
 
-#[cfg(all(test, not(kani)))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use alloc::collections::BTreeSet;
