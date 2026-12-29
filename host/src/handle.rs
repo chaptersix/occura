@@ -415,6 +415,13 @@ impl Handle {
 
 #[cfg(feature = "ical")]
 impl Handle {
+    /// The zones of a row of a calendar file, and nothing for another handle.
+    pub(crate) fn zone_versions(&self) -> Option<Vec<(&str, &str)>> {
+        match &self.0 {
+            Query::Series(series) => Some(series.zone_versions()),
+            _ => None,
+        }
+    }
     pub(crate) fn series(series: Series) -> Self {
         Self(Query::Series(Box::new(series)))
     }

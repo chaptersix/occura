@@ -885,6 +885,17 @@ fn versions() {
     assert_eq!(zone.name(), "Depot");
 }
 
+#[test]
+fn a_series_names_the_version_of_a_definition() {
+    let octets = c().octets();
+    let stream = Stream::read(&octets).unwrap();
+    let event = stream.events().last().unwrap();
+    let zones = &mut FileZones::new(Mode::UnknownNames, &nothing);
+    let series = event.compile_with(zones, None, PRE_TRANSITION).unwrap();
+    let version = depot(&c()).version().to_owned();
+    assert_eq!(series.zone_versions(), [("Depot", version.as_str())]);
+}
+
 // ---- limits ----
 
 fn many_observances(n: usize) -> File {

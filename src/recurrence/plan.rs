@@ -8,7 +8,7 @@ use super::{
     Basis, Error, Instant, IntoQueryTime, Length, Limits, Next, Page, Policy, Reason, Schedule,
     Spans, Zone,
 };
-use alloc::boxed::Box;
+use alloc::{boxed::Box, vec::Vec};
 use core::{fmt, ops::Range};
 
 /// Immutable validated query state. Explicit additions and exceptions are
@@ -18,7 +18,8 @@ use core::{fmt, ops::Range};
 /// A cursor or stored occurrence does not record which snapshot produced it,
 /// and a different snapshot can map the same local time to another instant.
 /// Callers who persist either must store [`Plan::snapshot`] beside it and
-/// recompute when the version changes. [`Plan::resume`] does not check this.
+/// recompute when the version changes. [`Plan::zone_versions`] adds the zone of a
+/// DTEND that has its own. [`Plan::resume`] does not check this.
 /// [`Plan::next_page`] does, with a [`Cursor`](super::Cursor) that names it.
 ///
 /// A plan owns its schedule and zone snapshot, so it can outlive the values
@@ -37,7 +38,11 @@ use core::{fmt, ops::Range};
 /// # Ok::<(), Error>(())
 /// ```
 #[derive(Clone)]
-pub struct Plan(pub(super) query::Plan);
+pub struct Plan(
+    pub(super) query::Plan,
+    /// The zone of a DTEND with a TZID of its own.
+    Option<Zone>,
+);
 
 // Print the fields of the plan, not the wrapper.
 impl fmt::Debug for Plan {
@@ -168,11 +173,12 @@ impl Plan {
     /// and then those of its periods. `end_zone` is that of a DTEND with a TZID of
     /// its own.
     fn new(plan: query::Plan, end_zone: Option<&Zone>) -> Result<Self, Error> {
-        let mut plan = Self(plan);
+        let mut plan = Self(plan, None);
         let schedule = &plan.0.schedule;
         if let (Some(start), Some(end)) = (schedule.start, schedule.end.as_deref()) {
             let span = end.span(start, plan.ends(), end_zone)?;
             plan.set_length(span);
+            plan.1 = end_zone.cloned();
         }
         if let Some(mut periods) = plan.0.schedule.periods.take() {
             periods.resolve(&plan.0.schedule.additions, plan.ends())?;
@@ -194,11 +200,35 @@ impl Plan {
     pub(super) fn ends(&self) -> Ends<'_> {
         self.0.ends()
     }
+    /// The name and version of every zone snapshot that the plan was compiled
+    /// with: that of DTSTART and that of a DTEND with a TZID of its own. They
+    /// are in the order of the names, each once, and there are none for a plan in
+    /// UTC. Store them beside persisted occurrences, and recompute those when one
+    /// changes.
+    ///
+    /// ```
+    /// use occura::recurrence::{Schedule, Zone, PRE_TRANSITION};
+    ///
+    /// let text = "DTSTART;TZID=New York:20240603T180000\nDTEND;TZID=Berlin:20240604T080000";
+    /// // Their offsets in June.
+    /// let new_york = Zone::new("New York", "v1", -4 * 3600, &[])?;
+    /// let berlin = Zone::new("Berlin", "v2", 2 * 3600, &[])?;
+    /// let plan = Schedule::parse(text)?.compile_zones(&[new_york, berlin], PRE_TRANSITION)?;
+    /// assert_eq!(plan.zone_versions(), [("Berlin", "v2"), ("New York", "v1")]);
+    /// # Ok::<(), occura::recurrence::Error>(())
+    /// ```
+    pub fn zone_versions(&self) -> Vec<(&str, &str)> {
+        versions_of(self.zones())
+    }
+    pub(super) fn zones(&self) -> impl Iterator<Item = &Zone> {
+        self.0.zone.iter().chain(&self.1)
+    }
     /// The version of the zone snapshot this plan was compiled with, or
     /// `None` without a zone. Store it beside persisted cursors and
-    /// occurrences, and recompute them when it changes. The zone of a DTEND that
-    /// has its own is not among them: it changes only the length, so a stored page
-    /// or cursor of `overlapping` depends on it too.
+    /// occurrences, and recompute them when it changes. It does not name the zone
+    /// of a DTEND that has its own, which changes only the length. A stored page
+    /// or cursor of `overlapping` depends on that too:
+    /// [`zone_versions`](Self::zone_versions) has both.
     pub fn snapshot(&self) -> Option<&str> {
         self.0.zone.as_ref().map(Zone::version)
     }
@@ -377,4 +407,12 @@ impl Plan {
     fn rest(&self, window: Range<Instant>, last: Instant, limits: Limits) -> Result<Page, Error> {
         self.0.resume(window, last, limits)
     }
+}
+
+/// The name and version of each zone, in the order of the names, each once.
+pub(super) fn versions_of<'a>(zones: impl Iterator<Item = &'a Zone>) -> Vec<(&'a str, &'a str)> {
+    let mut versions: Vec<_> = zones.map(|zone| (zone.name(), zone.version())).collect();
+    versions.sort_unstable();
+    versions.dedup();
+    versions
 }

@@ -267,6 +267,25 @@ impl Calendar {
         Some(self.rows.get(row)?.line)
     }
 
+    /// The name and version of every time zone that a row used, in the order of
+    /// the names, each once. Store them beside persisted instants of the row, and
+    /// recompute those when one changes. The version of a bundled zone is
+    /// [`Versions::tzdb`](crate::Versions::tzdb), and that of a zone from a
+    /// VTIMEZONE names its definition, which `versions()` does not describe.
+    /// `None` past the last row and for a row that did not open.
+    ///
+    /// ```
+    /// let text = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a\r\n\
+    ///     DTSTART;TZID=Asia/Tokyo:20240603T120000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    /// let calendar = occura_host::open_calendar(text, None, None, None)?;
+    /// let tzdb = occura_host::versions().tzdb;
+    /// assert_eq!(calendar.zone_versions(0), Some(vec![("Asia/Tokyo", tzdb.as_str())]));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn zone_versions(&self, row: usize) -> Option<Vec<(&str, &str)>> {
+        self.batch.get(row)?.ok()?.zone_versions()
+    }
+
     /// The number of the line that the fault of a row names, from 1. `None` for a
     /// row that opened and past the last row.
     pub fn fault_line(&self, row: usize) -> Option<usize> {

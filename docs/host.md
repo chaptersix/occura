@@ -361,8 +361,9 @@ instances. A component without a UID has a row of its own, and is
 | `method(row)` | The METHOD of the row's calendar object as written, or nothing |
 | `line(row)` | The line where the first component of the row begins, from 1 |
 | `fault_line(row)` | The line that [the fault](icalendar.md#faults-of-a-row) of the row names, or nothing for a row that opened |
+| `zone_versions(row)` | The name and version of every [time zone that the row used](engine.md#zone-snapshots-and-stored-results), or nothing for a row that did not open |
 
-The last five have no value past the last row. A row with a METHOD is
+The last six have no value past the last row. `zone_versions` is in Rust alone. A row with a METHOD is
 [a message](icalendar.md#method) about an event and not a stored event. It is
 opened as any other.
 
@@ -418,7 +419,9 @@ object can define names of its own, each by a [VTIMEZONE](icalendar.md#zones-fro
   that no row asks for has no effect, whatever is in it.
 * `versions()` does not describe an answer that used a definition. The version of the IANA
   data can change without a change of that answer, and the file can change without a
-  change of the version. Keep the file, or a hash of it, beside such an answer.
+  change of the version. `zone_versions` of the row names the definition, by a hash of
+  its offsets. Elsewhere than in Rust, keep the file, or a hash of it, beside such an
+  answer.
 * All definitions of one call can take at most 100,000,000
   [units of work](icalendar.md#the-allowance-of-a-file), about a second. That is enough
   for at least 100 different definitions with two yearly rules each, and in fact for some
