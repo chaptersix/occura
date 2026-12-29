@@ -55,8 +55,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Slowest first. A test in design/formats.rs checks that these are all
-        # of `mise run verify`.
+        # Slowest first. These are all of `mise run verify`.
         include:
           - task: fuzz
           - task: sweep-fixed

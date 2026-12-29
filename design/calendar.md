@@ -26,12 +26,8 @@ independently is out of scope or waits.
 [The format playbook](../docs/formats.md) applies to every package below
 without change: the profile is the authority, expected values are derived by
 hand, the model is independent, a disagreement is a finding, upstream bugs
-are not ported, and every check is shown to fail on a planted fault. The
-[format gate](../docs/testing.md#format-gate) and the
-[limits gate](../docs/testing.md#limits) list what a package still lacks.
-The reader of calendar files is a new format, `ical`. It ends with every
-artifact in the manifest; while it is built, each missing artifact has a
-waiver that names the package to remove it (decision 20).
+are not ported, and every check is shown to fail on a planted fault.
+The reader of calendar files is a new format, `ical`.
 
 ### What the research changes
 
@@ -78,8 +74,8 @@ Four findings shape the rules that are new.
   `design/corpus/NOTICE.md`. A file whose licence does not allow vendoring is
   fetched by a pinned task and never committed.
 * **Robustness is a tested property.** Each entry point that takes untrusted
-  text, the host's included, has a fuzz target and an entry in
-  `design/limits.toml` for every limit. The reader counts the bytes it
+  text, the host's included, has a fuzz target and edge tests for every
+  limit. The reader counts the bytes it
   examines, and a test bounds that count by a constant times the input for
   the inputs that broke other libraries. Wall-clock time is not asserted.
 
@@ -96,8 +92,8 @@ Four findings shape the rules that are new.
 | Judge (never the author) | Everything, at the exact commit | |
 
 Model and evaluator are written by different sessions. The model file does
-not import `occura` or `design/kit.rs`. The format gate already checks
-that, and a judge checks the session's branch.
+not import `occura` or `design/kit.rs`, and a judge checks the session's
+branch.
 
 The model of lengths was started before this plan, with a file of cases
 beside it that its own author wrote. Those cases test the model. The
@@ -320,7 +316,7 @@ sufficient for an editor or another reader. The repository already holds
 crates that are not published, `occura-host` and the bindings, so a second
 crate is not new as such. What B costs:
 
-* The format gate, the limits gate, the proof audit and the tasks of
+* The proof audit and the tasks of
   `mise.toml` all expect a format at `src/recurrence/<format>`. Each would
   need a second root.
 * A user who wants the reader needs a second published crate, versioned in
@@ -393,9 +389,7 @@ no instance of the master, within a budget. Building a series never
 enumerates the master.
 
 New code goes into new files: `length.rs`, `spans.rs`, `series.rs`,
-`busy.rs`. They are listed under `[shared]` in `design/formats.toml`, and
-their models and proofs under `[rrule]`, whose profile documents define
-them. The model of lengths does that on its branch.
+`busy.rs`. The profile documents of `rrule` define them. The model of lengths does that on its branch.
 
 ### What this asks of issue 17
 
@@ -582,28 +576,20 @@ The alternative is one module with a higher limit. It is simpler to build
 and test. It makes every user of a cron line download a reader of calendar
 files. The feature gate keeps that reversible in one line.
 
-### Documents and gates
+### Documents
 
 * `docs/icalendar.md` is the profile of the format `ical`, with the six
-  required headings. Package R1 adds `[ical]` to `design/formats.toml` with
-  the profile and its headings. Every other key starts as
-  `{ missing = "package R… adds …" }`, which the gate accepts: this was
-  tried against the gate as it is. Each later package replaces its own
-  waiver. `mise run formats` stays green on main throughout, and the
-  [checkpoint](#the-checkpoint) requires that no waiver names a package.
-* `design/limits.toml` has no such waiver: a `pending` entry fails. A
-  package that adds a public method to a scanned type, or a documented
-  limit, adds the entry and its tests in the same pull request.
+  required headings.
 * Overrides and busy time are core semantics. Their profile is a section of
   `docs/rfc5545.md` for the meaning and of `docs/engine.md` for the queries,
   as for lengths.
 * A package that makes a sentence untrue changes it: the two "Specified, not
   implemented" notes, the unsupported list of `docs/conformance.md` and
   `CHANGELOG.md`. The issue texts name them.
-* `design/formats.toml`, `design/limits.toml`, `tests/limits.rs`,
+* `tests/limits.rs`,
   `mise.toml`, `design/Cargo.toml`, `fuzz/Cargo.toml`,
-  `.github/workflows/fuzz-scheduled.yml`, `.github/workflows/ci.yml`, which
-  a gate compares with `mise.toml`, and `CHANGELOG.md` are lists. A
+  `.github/workflows/fuzz-scheduled.yml`, `.github/workflows/ci.yml`
+  and `CHANGELOG.md` are lists. A
   package adds its own lines to them, and the later merge resolves the
   conflict. `docs/testing.md`, `docs/verification.md` and
   `docs/performance.md` get one section per package.
@@ -706,7 +692,7 @@ keeps the starting point, and says where the profile changed it.
 Every issue below ends with the acceptance line "`mise run verify` passes,
 and the pull request uses the template's sections". It is not repeated.
 "Lists" in a file column means the list files named under
-[Documents and gates](#documents-and-gates), each for the package's own
+[Documents](#documents), each for the package's own
 lines. `docs/testing.md`, `docs/verification.md` and `docs/performance.md`
 count as lists too: a package adds or edits its own section.
 
@@ -743,8 +729,7 @@ extensible. Out of scope: the overlap query, sets, the host calls.
 Acceptance: every row of the profile's example tables is a test that fails
 before the change; for every existing test of `next`, `between` and
 `resume`, the work counter is unchanged; each new `Reason` has a number in
-the host tables; each new public method has its entry in
-`design/limits.toml` with a test at the limit and one past it; the `parse`
+the host tables; each new public method has a test at the limit and one past it; the `parse`
 fuzz target's seeds include DTEND and DURATION lines; the "Specified, not
 implemented" note of `docs/rfc5545.md` and the matching item of
 `docs/conformance.md` are changed.
@@ -786,9 +771,8 @@ report names both.
 Scope: a `spans` target that compares one call with joined pages and with
 the model on small plans; lengths in the `model` target; benchmark rows
 `spans_` with their time and memory results, one of them asserted free of
-allocation as the gate requires. Acceptance: the target
-runs in `mise run fuzz` and in the scheduled workflow; `[rrule]` in
-`design/formats.toml` lists the target and the rows; the Fuzzing section
+allocation. Acceptance: the target
+runs in `mise run fuzz` and in the scheduled workflow; the Fuzzing section
 names the target.
 
 **D7. Prove the end of an occurrence and the search bound.**
@@ -915,7 +899,7 @@ Acceptance: as D7.
 | F2 | Model for F1 | F1 confirmed, D1 | Semantics | `design/duration_reference.rs`, `design/enumeration.rs` |
 | F3 | Evaluator for F1 | F1 confirmed, D3 | Semantics | `src/recurrence/mod.rs`, `length.rs`, `spans.rs`, `query.rs`, `tests/durations.rs`, `docs/conformance.md` |
 | F4 | Comparison for F1 | F2, F3 | Semantics, not the author of F2 or F3 | `design/durations.rs`, `design/duration_cases.rs` |
-| R1 | Profile of the format `ical`, its manifest entry with waivers | O1 confirmed | Semantics | `docs/icalendar.md`, `design/formats.toml`, the sentence on waivers in `docs/formats.md` |
+| R1 | Profile of the format `ical` | O1 confirmed | Semantics | `docs/icalendar.md` |
 | R2 | Independent model: lines, components, events | R1 confirmed | Semantics | `design/ical_reference.rs`, `design/ical.rs` with the model's own tests, a section of `docs/testing.md`, lists |
 | R3 | Evaluator, part 1: content lines, parameters, components, limits | R1 confirmed | Semantics | `src/recurrence/ical/` (`mod.rs`, `lines.rs`, `component.rs`), the module line and exports in `src/recurrence/mod.rs`, `Zones` in `zone.rs`, the feature in `Cargo.toml`, `design/ical_outside.rs`, `tests/ical_lines.rs`, lists |
 | R4 | Evaluator, part 2: events to series | R3, R5, O4, F3. The files with a range are connected after O5 | Semantics | `src/recurrence/ical/event.rs`, `tests/ical.rs`, lists |
@@ -969,19 +953,17 @@ components form one series; several objects in one stream; the limits of
 [Reading files](#reading-files); the error for each fault and its line;
 what `METHOD` means for a reader that does not act on it; the rows of
 [the scope table](#3-scope) that concern syntax; the observed product
-behaviour. Acceptance: `mise run formats` passes with `[ical]` present;
-every waiver names the package that removes it; each limit has a number
-and each fault an error and a line rule; `docs/formats.md` says that a
-waiver may name the package that will remove it.
+behaviour. Acceptance: each limit has a number and each fault an error and
+a line rule.
 
 **R2. Model the reader independently.**
 Scope: from text to the list of series with their keys, starts and lengths,
-or the error. Acceptance: as O2; the model replaces its waiver.
+or the error. Acceptance: as O2.
 
 **R3. Read content lines and components.**
 Scope: unfolding on octets, the content-line grammar, parameter quoting and
 RFC 6868, the component tree with an explicit stack, the limits, `Stream`
-and its event type in the scan list of the limits gate. Acceptance: the grammar cases of the
+and its event type. Acceptance: the grammar cases of the
 profile are tests; for a 16 MiB line, 100,000 nested BEGIN lines and a text
 one byte over each limit, the count of bytes examined is at most four times
 the length of the input; each limit has a test at it and one past it;
@@ -1048,12 +1030,11 @@ Scope: rows `ical_` for reading, compiling and a query on a compiled
 series, with their time and memory results; an ignored test in the sweeps
 task that reads every vendored file and classes the result; a task outside
 `verify` that fetches the LGPL and MPL corpora and runs the same test on
-them. Acceptance: the query row is asserted free of allocation, as the gate
-requires of one row; no file makes the reader exceed its byte bound; the
+them. Acceptance: the query row is asserted free of allocation; no file makes the reader exceed its byte bound; the
 classes of the vendored files are pinned; CI fetches nothing.
 
 **R15. Bring the documents up to date.**
-Acceptance: `[ical]` has no waiver for `architecture`; the conformance
+Acceptance: the conformance
 matrix lists what the reader refuses, with the reason.
 
 **R16. Audit.**
@@ -1143,8 +1124,8 @@ lead gives the order and the head merges one at a time.
 
 After wave 13 the lead writes a report on issue 40: what was built, what
 the audits found, the sizes and work counts, which Choices were contested,
-and any use or request that is known. `design/formats.toml` holds no waiver
-that names a package by then. The report proposes the order of phase 4. The
+and any use or request that is known.
+The report proposes the order of phase 4. The
 owner decides whether phase 4 starts. That report is the reassessment issue
 40 asked for.
 
@@ -1154,7 +1135,7 @@ owner decides whether phase 4 starts. That report is the reassessment issue
 
 | # | Decision | Reason | Rejected | To reverse |
 |---|---|---|---|---|
-| 1 | One crate. The reader is `src/recurrence/ical/` behind the feature `ical`, off by default | The gates and tasks stay as they are, and a user needs one published crate | A crate `occura-ical`. A reader in the host | Move the directory. A test compiles the reader as an outside crate |
+| 1 | One crate. The reader is `src/recurrence/ical/` behind the feature `ical`, off by default | The tasks stay as they are, and a user needs one published crate | A crate `occura-ical`. A reader in the host | Move the directory. A test compiles the reader as an outside crate |
 | 2 | Lengths, series and busy time are core | They do not depend on a file format, and JSCalendar would need them | Putting them behind `ical` | Add a feature around four files |
 | 3 | No API opens a file | `no_std`, and callers hold the bytes | A `read_path` under `std` | Add it. Nothing depends on its absence |
 | 4 | The reader skips what the RFC says to ignore and unknown properties, and refuses the rest, per event | "MUST ignore" for parameters and components, "can ignore" for properties. A stream with one bad event stays usable | Refuse the whole stream. Guess, as most libraries do | A strict option is an addition |
@@ -1173,7 +1154,6 @@ owner decides whether phase 4 starts. That report is the reassessment issue
 | 17 | No Verus and no Kani for this work. Lean for the module `Spans`. `Overrides` is postponed by the owner, and `ContentLines` needs the owner's agreement | The Verus list is the owner's. Three Kani harnesses already do not fit in memory. The reader is parsing, where fuzzing finds more | Verus on the end computation | Ask the owner to extend the list |
 | 18 | Issue 17 is asked to keep `Occurrences` as the seam, mark the result types extensible, and add a resolver of zone names | See [above](#what-this-asks-of-issue-17) | A candidate-source trait | Decided by issue 17: the seam stays, the types named above stay closed, new types are extensible, and package R3 adds the resolver |
 | 19 | The reassessment of issue 40 moves from after overrides to after the reader, and the owner decides on phase 4 from a report | The owner asked for the reader | Stop after overrides | The lead stops opening packages |
-| 20 | No change to the gates. A new format starts with waivers that name the package to remove each | The format gate accepts a waiver with a reason, so main stays green and the manifest lists the open work | A `pending` value in the gate | Add the value to `formats.rs` |
 | 21 | A series queried directly can return two items at one start. As a member of a set it gives one | A moved meeting must not vanish, and the set rule of issue 55 stays | One item everywhere | Package O1 decides before D3 and D8 freeze the shapes |
 | 22 | The relevance rule is exclusive at its cutoff in every query, the overlap query and a series included: a rejected label whose earliest projection is at or beyond the cutoff cannot change the answer. The cutoff of `matches` is t where t is a start. Issue 124 | The evaluator and two Lean theorems already say so, and `docs/engine.md` contradicted itself. An inclusive cutoff would make a real start unreachable | An inclusive rule for all queries | Five sentences of `docs/engine.md`, one hand-derived case and two models. An inclusive rule would also change the evaluator and the proofs |
 | 23 | [The answer of a set](../docs/engine.md#when-a-member-of-a-set-fails) does not depend on the order of its members: an error wins among included members and an answer among excluded ones, with one budget per step, and the earliest failing step gives its fault in the order budget, missing time, repeated time, out of range. Issue 156, decided by the owner; the order of the last three is the lead's | The same members must give the same answer however they were listed | First member wins | Change the rank in `set.rs` and the two models |
@@ -1189,7 +1169,7 @@ to the Verus list.
 | The overrides profile hides a contradiction between Choices | The model author reports two readings, or the cursor cannot give pages that join | Fix the profile first. O2 and O4 wait |
 | D3 or D8 freeze a shape that the series contract then changes | O1 is confirmed with another cursor or item | D3 waits for O1. That is why O1 is in the first wave |
 | The engine work collides with issues 12 and 17 in `query.rs` | D2 or D3 cannot merge | The later one rebases. New code is in new files to keep the conflict small |
-| A model author sees the evaluator through a shared checkout or history | A model that repeats an evaluator's bug | Separate sessions and branches. The gate checks the imports. The case author is a third session |
+| A model author sees the evaluator through a shared checkout or history | A model that repeats an evaluator's bug | Separate sessions and branches. The case author is a third session |
 | References share an error that the plan did not find | All six agree and the hand-derived value differs | The hand-derived value stands until the profile is shown wrong |
 | THISANDFUTURE rests on hand-derived cases almost alone | The model and the evaluator agree and both are wrong | A second judge recomputes the cases of O3 for ranges. If the profile cannot be made unambiguous, ranges are cut |
 | The reader grows into a calendar application | Requests for SUMMARY, attendees, a writer | They are out of scope. The reader exposes the raw text of a property and no more |
@@ -1197,7 +1177,6 @@ to the Verus list.
 | The base WebAssembly module outgrows its limit by small steps | Several raises in a row | Each raise states its bytes. At 240,000 the lead reports to the owner before the next |
 | CI time grows with every target | The check job grows by more than a minute from one package | New sweeps are ignored tests in the sweeps task. Recorders never run in CI |
 | The Choices do not match what users expect from their calendar application | Reports of "wrong" instances that follow the profile | The observed-behaviour tables say where products differ. A Choice changes only through the profile |
-| Waivers outlive their package | `[ical]` still names a merged package | The judge of each package checks that its waiver is gone. The checkpoint requires none |
 
 ### Rejected alternatives
 

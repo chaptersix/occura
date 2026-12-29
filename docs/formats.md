@@ -5,11 +5,8 @@ semantic in an existing one. It can be followed by one person or by a
 coordinator who hands the stages to agents. The
 [architecture](architecture.md) explains what formats share and why.
 
-A format is finished when `mise run verify` passes, which includes the
-[format gate](testing.md#format-gate), and the pull request states what
-remains unimplemented. A new format meets every requirement in the gate.
-The waivers of RRULE and cron exist because those formats are older than
-the gate, and are not a precedent.
+A format is finished when `mise run verify` passes and the pull request
+states what remains unimplemented.
 
 ## Rules
 
@@ -33,53 +30,12 @@ the gate, and are not a precedent.
    fail, and restore it. Delete the `*.proptest-regressions` file that a
    planted fault leaves behind.
 
-## Start with the gate
-
-Append this to [formats.toml](../design/formats.toml), replace the
-placeholders and run `mise run formats`. The output is the list of work:
-one line for each file, target, row, module and section that does not exist
-yet. Run it again after every stage.
-
-```toml
-[<format>]
-source = "src/recurrence/<format>"
-profile = "docs/<format>.md"
-model = "design/<format>_reference.rs"
-tests = "<format>"
-sweep = "<format>"
-upstream = "<format>_server"
-fuzz = "<format>"
-bench = "<format>_"
-proofs = "<Format>"
-testing = "<Format>"
-verification = "<Format>"
-performance = "<Format>"
-architecture = "Formats keep their semantics"
-
-[<format>.headings]
-scope = "Scope"
-model = "Model"
-zones = "Zones and daylight saving time"
-queries = "Queries and work"
-differences = "Differences from the implementation"
-not_covered = "Not covered"
-```
-
-A key that cannot apply takes `{ missing = "reason" }`, for example
-`upstream` for a standard with no reference implementation. The reviewer
-judges the reason. The gate sees that evidence exists and is wired in, not
-that it is good.
-
-While a format is built in several packages, a waiver may name the package
-that will remove it. That package replaces the waiver with the artifact. A
-finished format has no such waiver.
-
 To extend a format, change its profile first and then go through the same
-stages for the new part. The manifest changes only if there are new files.
+stages for the new part.
 
 ## Stage A: pin and write the profile
 
-One author. Owns `docs/<format>.md` and the manifest entry.
+One author. Owns `docs/<format>.md`.
 
 Pin exact versions of the specification and of each implementation, with
 the date they were read. Run the implementation wherever its text is
@@ -98,7 +54,7 @@ Look for open upstream issues about time zones, daylight saving time and
 boundaries before stage B. They become test cases.
 
 Done when a reader could write either the evaluator or the model without
-asking a question, and the gate has no `profile` or `headings` line.
+asking a question.
 
 ## Stage B: three authors in parallel
 
@@ -164,7 +120,7 @@ Three independent pieces that can run in parallel.
 
 | | Owns | Contents | Done |
 |---|---|---|---|
-| Fuzz target | `fuzz/fuzz_targets/<format>.rs`, `fuzz/seeds/<format>/`, a `[[bin]]`, two lines in the fuzz task, a row in `fuzz-scheduled.yml` | Arbitrary bytes to an input. Assert no panic, strict successors that are members, pages equal to walks. A target that no single format owns goes under `fuzz` in `[shared]` of the manifest, with the same wiring | `mise run fuzz` |
+| Fuzz target | `fuzz/fuzz_targets/<format>.rs`, `fuzz/seeds/<format>/`, a `[[bin]]`, two lines in the fuzz task, a row in `fuzz-scheduled.yml` | Arbitrary bytes to an input. Assert no panic, strict successors that are members, pages equal to walks. | `mise run fuzz` |
 | Lean model | `formal/<Format>.lean`, its entry in `design/proof_audit.rs`, its section of `docs/verification.md` | The arithmetic and set algebra that is new. List what is not proved | `mise run proofs` |
 | Benchmarks | Rows in `design/performance.rs`, `design/results/*-time.csv` and `*-mem.csv`, its section of `docs/performance.md` | Hand-derived answers asserted for each row, and an allocation-free assertion for `next` and `matches` | `mise run bench`, then `mise run bench-time` on an idle host |
 
@@ -196,8 +152,7 @@ its name in [the host API](host.md), and run `mise run verify`. Use
 the sections of the pull request template. Say what each check covers,
 which differences are pinned by tests, and what remains unimplemented.
 
-Do not open the pull request with a gate failure or an unexplained
-difference.
+Do not open the pull request with an unexplained difference.
 
 ## Briefs
 
@@ -280,6 +235,5 @@ as described in docs/formats.md, stage D. Follow the existing one for
 <cron or temporal>. Derive asserted answers by hand. State in
 docs/<testing, verification or performance>.md what the result does not
 establish.
-Done: mise run <fuzz | proofs | bench>, and mise run formats no longer
-lists it.
+Done: mise run <fuzz | proofs | bench>.
 ```

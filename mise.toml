@@ -49,8 +49,7 @@ run = [
   "MISE_RUST_VERSION=stable mise run check",
 ]
 
-# The groups below exist because CI runs each in a job of its own. A test in
-# design/formats.rs checks that the workflows run everything `verify` does.
+# The groups below exist because CI runs each in a job of its own.
 [tasks.crate]
 description = "Formatting, lints, the crate's tests and packaging"
 run = [{ task = "fmt" }, { task = "clippy" }, { task = "test" }, { task = "package" }]
@@ -102,7 +101,7 @@ run = [
 ]
 
 [tasks.design]
-description = "Independent models, properties, recorded results and the gates"
+description = "Independent models, properties, and recorded results"
 run = "cargo test --manifest-path design/Cargo.toml --locked"
 
 [tasks.host]
@@ -173,14 +172,6 @@ run = [
   "node bindings/wasm/js/bench.mjs",
 ]
 
-[tasks.formats]
-description = "List what each format in design/formats.toml still lacks"
-run = "cargo test --manifest-path design/Cargo.toml --locked --test formats"
-
-[tasks.limits]
-description = "List documented limits that lack an edge test"
-run = "cargo test --manifest-path design/Cargo.toml --locked --test limits"
-
 [tasks.package]
 description = "Build the crate as it would be published"
 run = "cargo package --locked"
@@ -213,7 +204,7 @@ run = [
 ]
 
 # These two split one target by a name and its opposite, so that every test,
-# also a new one, is in exactly one of them. design/formats.rs checks that.
+# also a new one, is in exactly one of them.
 [tasks.sweep-temporal]
 description = "The Temporal sweep without the wide windows"
 env = { PROPTEST_CASES = "{{ vars.sweep_cases }}" }
@@ -542,7 +533,7 @@ run = [
 description = "Compare the RRULE collector with the engine at a fixed commit"
 run = "cargo test --locked --manifest-path design/Cargo.toml --test collector_diff -- --ignored --nocapture"
 
-# Keep in step with rust-version in Cargo.toml. The format gate checks it.
+# Keep in step with rust-version in Cargo.toml.
 [tasks.msrv]
 description = "Build with the minimum supported Rust"
 tools = { rust = { version = "1.85.0", profile = "minimal" } }

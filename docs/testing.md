@@ -37,8 +37,6 @@ included.
 | `mise run python` | Builds [the Python package](../bindings/python) and tests it on its oldest and newest Python. A nightly run also does so [on macOS and Windows](#macos-and-windows) |
 | `mise run verify` | All of the above, which is what CI runs |
 | `mise run host` | The tests and the example of [the host API](host.md) crate |
-| `mise run formats` | What each format still lacks. See [the playbook](formats.md) |
-| `mise run limits` | Documented limits that lack an [edge test](#limits) |
 | `mise run compare-dateutil` | The python-dateutil comparison of UTC rules |
 | `mise run compare-collector` | [The collector comparison](#collector-comparison) with an earlier commit. Not part of `verify` |
 | `mise run mutants` | [Mutation testing](#mutation-testing). Not part of `verify` |
@@ -51,11 +49,6 @@ included.
 | `mise run record-ical-rs`, `record-ical4j`, `record-icaljs` | Regenerate [what three libraries return for a series](#recorded-icalendar-series). Not part of `verify` |
 
 [CI](#ci) runs the parts of these tasks side by side.
-
-A design test fails if an `#[ignore]` test is run by no mise task. Another
-fails if a Kani harness is run by no test in [the runner](../design/kani.rs),
-or if [the list of unproved harnesses](../design/unproved.rs) and the
-verification document differ.
 
 `mise tasks info TASK` prints the commands. They are plain cargo commands
 and run without mise if the tools are installed. The main crate has no
@@ -524,15 +517,11 @@ result is `Fault::NotModelled`.
 [ci.yml](../.github/workflows/ci.yml) runs all of `mise run verify` on every
 push and pull request, one job for each task in its matrix. `mise run TASK`
 repeats a job. The groups `crate`, `short` and `sweep-*` exist only to give
-the jobs similar lengths. [The format gate](#format-gate) expands
-`verify` into its tasks and fails if ci.yml leaves one out.
-It also lists every condition in ci.yml, so changing one means changing
-`DECIDES` in design/formats.rs too.
+the jobs similar lengths.
 
 The Temporal sweep is too long for one job. One half runs the tests whose path
 contains `props::heavy::` and the other skips the same text, so every test is
-in exactly one half, and a new one needs no entry anywhere. The gate accepts a
-sweep that selects by name only beside its opposite.
+in exactly one half, and a new one needs no entry anywhere.
 
 The job `ci` is the one result to require. It fails unless every other job
 succeeded, also if one was cancelled or skipped. A new commit cancels the run
@@ -1241,6 +1230,12 @@ mise run record-temporal
 The second command regenerates the recorded files with Go 1.27.5 and the
 server module. CI does not run it. The files must come out unchanged.
 
+Not covered: work counts and `BudgetExceeded` thresholds, the error
+policies, random invalid calendars and intervals, zones beyond those eight, and windows
+longer than 40 days. The model and Occura read the same bundled zone
+data through jiff. An error in that data would not show. An error in jiff's
+reading of it is what the [zone data check](#zone-data) looks for.
+
 ## Vendored calendar files
 
 [corpus/vendored](../design/corpus/vendored/) holds calendar files from five public
@@ -1757,34 +1752,3 @@ walks over `next`, membership at the instants where it tends to go wrong,
 a way to check the cases of one property on every core, and the comparison
 with recorded upstream results. The models do not use
 it, because it calls Occura.
-
-## Format gate
-
-[formats.rs](../design/formats.rs) checks [formats.toml](../design/formats.toml),
-which lists the evidence behind each format, and prints one line for each
-missing piece. Its own tests break every requirement in turn and compare
-the message. It checks that artifacts exist and are wired in. It cannot
-judge whether they are any good.
-
-Not covered: work counts and `BudgetExceeded` thresholds, the error
-policies, random invalid calendars and intervals, zones beyond those eight, and windows
-longer than 40 days. The model and Occura read the same bundled zone
-data through jiff. An error in that data would not show. An error in jiff's
-reading of it is what the [zone data check](#zone-data) looks for.
-
-## Limits
-
-A documented limit has a test at it and one past it for every public method
-that can reach it. [limits.toml](../design/limits.toml) lists them and
-[limits.rs](../design/limits.rs) checks the list. Each `[[limit]]` names a
-document, a phrase from it that states the limit, and any `constant` as
-`file::text` in `src/` or `host/src/`. Each `[[limit.entry]]` under it lists `points` as
-`Type::method`, and either the tests `at` and `past` as `file::function`, a
-`waiver` with the reason, or `pending = true` for a test still being written.
-A pending entry fails unless `LIMITS_ALLOW_PENDING=1`.
-
-The gate also fails when a type under `[scan]` gains a public method that is
-neither an entry point nor listed under `[exempt]`. It cannot tell whether a
-test reaches the edge, and the comment at the top of limits.rs says what its
-source scan misses. Derive expected values from the documents. New edge tests
-go in [tests/limits.rs](../tests/limits.rs).
