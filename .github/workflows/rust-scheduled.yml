@@ -32,7 +32,8 @@ jobs:
             ~/.cargo/git/db
             target
             host/target
-            bindings/python/target
+            bindings/python/target/*
+            !bindings/python/target/wheels
             bindings/wasm/target
             fuzz/target
             design/target/debug

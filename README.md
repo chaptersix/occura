@@ -116,8 +116,8 @@ for limitations, [testing](docs/testing.md) for model and fuzz tests, and
 CI checks three things. Lean proves laws of mathematical models of the
 algorithms. [Verus](https://github.com/verus-lang/verus) proves stated
 contracts of selected Rust functions: the successor across a single offset
-change, DST resolution of a local label, and the validation and lookup of a
-transition table. Independent reference models, property tests and fuzzers
+change, DST resolution of a local label, the validation and lookup of a
+transition table, and the lower bound of the overlap search. Independent reference models, property tests and fuzzers
 test the rest. An earlier Anneal experiment, which checked
 selected Rust functions on a pinned compiler, is archived on the
 `archive/anneal-experiment` branch. End-to-end verification of the recurrence

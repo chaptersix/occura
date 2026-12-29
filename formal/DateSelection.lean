@@ -137,7 +137,7 @@ theorem composition (r : Selectors) (ok : validKeys r) (seed day : Int)
     simp only [WeekNumber.matchesNumber,and_or_left,exists_or,exists_eq_right,pair]
     exact and_congr_right fun _ => and_left_comm
 
-/-- Contract for the yearly predicate harness. Zero encodes an omitted
+/-- Contract for the yearly predicate. Zero encodes an omitted
     year day or an unnumbered weekday in the validated representation. -/
 def yearlyHit (day y : Int) (m d : Nat) (localMonth : Bool) (p n w : Int) :=
   let offset := day - jan y
@@ -167,7 +167,7 @@ theorem yearly_contract (r : Selectors) (seed day y : Int) (m d : Nat)
     simp [yearlyHit,test,dayTest,probes,pair,label,offset,right,freq,months,years,weeks,
       monthDays,weekdays,key,hp,eq_comm] <;> grind
 
-/-- The same fourteen years as the Rust ordinal harness, ordered by
+/-- Fourteen years, ordered by
     January weekday within common and leap years. -/
 def samples : List Int := [1,2,3,9,10,11,6,24,8,20,4,16,28,12]
 

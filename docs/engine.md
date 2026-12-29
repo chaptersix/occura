@@ -117,9 +117,11 @@ strictly within ±24 hours, no more than 65,536 transitions and at least
 48 hours between changes for this table adapter.
 
 With feature `iana`, load `IanaZone::load("America/New_York")` and pass
-`zone.as_zone()`. This adapter uses Jiff to read bundled jiff-tzdb 1.0.0
-(IANA 2026f). The exact name must match the fragment. It never reads
-system zone files. It covers years 0001–9999, like caller tables, although
+`zone.as_zone()`. This adapter uses Jiff to read the zone data bundled in
+jiff-tzdb. The requirement is `1.0.0` and not exact, so Cargo may resolve a
+later 1.x release with other data. This repository locks and tests 1.0.0
+(IANA 2026f), and `version()` of a zone reports the release in use. The
+exact name must match the fragment. It never reads system zone files. It covers years 0001–9999, like caller tables, although
 Jiff timestamps end earlier. It
 [corrects Jiff](verification.md#zone-provider-contract) where the last listed
 transition of a zone meets its rule for later years.

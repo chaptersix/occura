@@ -50,8 +50,9 @@ jobs:
           sha256: 4c77424757584f22625ded67881298f1a7131da2284ad60aab6b765f24c96b2d
           install: false # each task installs what it needs
           cache: true
-      # Tools, toolchains and dependencies. A job saves a new entry when a lock
-      # file or mise.toml changes.
+      # Tools, toolchains and downloaded crates, in one entry for all targets.
+      # No build output: with one entry for each target it would push the
+      # corpus out of the 10 GB cache limit of the repository.
       - uses: actions/cache@v6.1.0
         with:
           path: |
@@ -59,20 +60,11 @@ jobs:
             ~/.rustup/toolchains/1.*
             ~/.rustup/toolchains/nightly-*
             ~/.rustup/update-hashes
-            ~/.elan
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            target
-            host/target
-            bindings/python/target
-            bindings/wasm/target
-            fuzz/target
-            design/target/debug
-            design/target/release
-            design/target/sweep
-          key: ${{ runner.os }}-fuzz-${{ matrix.target }}-${{ hashFiles('mise.toml', 'formal/lean-toolchain', '**/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-fuzz-${{ matrix.target }}-
+          key: ${{ runner.os }}-fuzz-tools-${{ hashFiles('mise.toml', '**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-fuzz-tools-
       # Cache entries are immutable, so each run saves a new one and restores the latest.
       - uses: actions/cache/restore@v6.1.0
         with:

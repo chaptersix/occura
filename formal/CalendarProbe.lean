@@ -35,8 +35,8 @@ theorem boundaries (s : Selectors) (annual : Bool) (seed interval : Int) (i : Na
         show (y+interval*i-1)*12 + 12 = (y+interval*i+1-1)*12 by omega,
         january,january]
 
-/-- The first missing period exists and all probes through it fit the
-    bounded Rust harness. No edge beyond the era needs conversion. -/
+/-- The first missing period exists and all probes through it are bounded.
+    No edge beyond the era needs conversion. -/
 theorem terminal (annual : Bool) (seed interval : Int)
     (hs : 0 ≤ seed ∧ seed < 315537897600)
     (valid : 1 ≤ interval ∧ interval ≤ 2147483647) :

@@ -29,7 +29,7 @@ included.
 | `mise run newest-rust` | [`check` with the newest stable Rust](#rust-version). Not part of `verify` |
 | `mise run bench` | Benchmark answers and allocation assertions |
 | `mise run proofs` | [The Lean audit](verification.md#core-model-checks), about four minutes |
-| `mise run verus` | [The Verus proofs](verification.md#verus-proof-of-the-one-change-successor) of the one-change successor and [of DST resolution and table lookup](verification.md#verus-proof-of-dst-resolution-and-table-lookup). Pinned for Linux x64 and Apple silicon |
+| `mise run verus` | [The Verus proofs](verification.md#verus-proof-of-the-one-change-successor) of the one-change successor, [of DST resolution and table lookup](verification.md#verus-proof-of-dst-resolution-and-table-lookup) and [of the lower bound of the overlap search](verification.md#ends-and-the-start-of-an-overlap-search). Pinned for Linux x64 and Apple silicon |
 | `mise run fuzz` | [Bounded fuzz runs](#fuzzing) |
 | `mise run msrv` | Builds with the minimum supported Rust |
 | `mise run no-std` | Builds for WebAssembly and Armv6-M, and the host API crate for WebAssembly |
