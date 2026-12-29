@@ -66,6 +66,7 @@ pub(super) fn days_before_month(y: i32, m: u8) -> i64 {
 }
 
 /// Whole UTC seconds within Gregorian years 0001 through 9999.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Hash)]
 pub struct Instant(pub(super) i64);
 impl Instant {

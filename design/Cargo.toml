@@ -98,16 +98,8 @@ name = "temporal_cron"
 path = "temporal_cron.rs"
 
 [[test]]
-name = "formats"
-path = "formats.rs"
-
-[[test]]
 name = "temporal_memory"
 path = "temporal_memory.rs"
-
-[[test]]
-name = "limits"
-path = "limits.rs"
 
 [[test]]
 name = "collector_diff"

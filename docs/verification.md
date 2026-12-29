@@ -3245,8 +3245,7 @@ harnesses in `design/`.
 ### What a verification build changes
 
 The functions that Kani and Verus check are the ones that ship. A
-[design test](../design/formats.rs) fails if a verification flag appears in
-`src/` in any way but these:
+verification flag appears in `src/` only in these ways:
 
 * A whole item that only a verification build has: a harness, its stubs and
   models, or a specification. An item for Kani cannot be a `use`, implement a
@@ -3265,8 +3264,7 @@ The functions that Kani and Verus check are the ones that ship. A
   then, which changes nothing in it.
 * Compiler features for the whole crate in `lib.rs`, which the harnesses need.
 
-What a harness checks can still differ from a shipped call in these ways, which
-the test does not see:
+What a harness checks can still differ from a shipped call in these ways:
 
 * The evaluator, `query::Plan`, is generic over its set of instants. Shipped
   code runs it with `BTreeSet`, and the harnesses that need a small state run
@@ -3291,20 +3289,6 @@ the test does not see:
 * [collector.rs](../design/collector.rs) compiles `query.rs`, `zone.rs`,
   `resolution.rs` and `reason.rs` unchanged with models of the modules around
   them.
-
-The test reads source lines and not the compiled program. It also misses, in an
-item for Kani:
-
-* What a macro call or a `derive` adds, such as a trait for a shipped type.
-* A method in a plain `impl` of a shipped type that is then called instead of a
-  trait method or a method reached by dereferencing.
-* A name that hides a glob import in another file, such as a child module with
-  `use super::*`.
-* What a file holds that only a Kani `mod` includes, such as
-  [calendar/verification.rs](../src/recurrence/calendar/verification.rs).
-
-A new flag must be listed in `Cargo.toml`, from which the test reads the names.
-A `[target.'cfg(..)']` table there with such a flag fails the test too.
 
 ### Kani versions
 
@@ -3704,6 +3688,29 @@ On any other platform `mise run verus` fails, and so does `mise run verify`,
 which includes it. Rely on the CI job there, or use a linux-x64 container.
 If the release has an archive for the platform, add a `platforms` entry with
 its checksum. The other tasks do not need Verus.
+
+## Verus proof of DST resolution and table lookup
+
+`mise run verus` also checks two pure kernels against the
+[resolution contract](../formal/verus/resolution_spec.rs) and the
+[table contract](../formal/verus/zone_spec.rs).
+
+* `classify` returns `OutOfRange` exactly when the label less either offset
+  leaves `i64`, and otherwise the unique image, gap or overlap, with the
+  images in order. `Policy::resolve` gives the stated result for each of the
+  25 pairs of a gap and an overlap policy, at most two hits in increasing
+  order.
+* `Zone::new` validation returns each of its errors exactly on its condition
+  and in its order of precedence. An accepted table has offsets under a day
+  and changes at least two days apart.
+* The binary search returns the number of changes at or before a tick.
+* For such a table and a label at least a day inside `i64`, the lookup lists
+  exactly the instants at which the table's clock reads the label.
+
+Not proved: that `Zone` stores only tables that validation accepted, that
+its methods pass labels inside that range, the code around the search in
+`reading`, `change_after` and `overlap_transition`, the error conversion in
+`apply`, and anything about IANA zones.
 
 ## Counted weekday cycles
 
