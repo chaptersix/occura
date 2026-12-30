@@ -4,6 +4,12 @@ use core::{fmt, str::FromStr};
 #[cfg(verus_keep_ghost)]
 #[allow(unused_imports)]
 use vstd::prelude::*;
+// Ghost code for Verus, as in `transition.rs`.
+#[cfg(verus_keep_ghost)]
+use crate::gregorian_spec as spec;
+#[cfg(verus_keep_ghost)]
+#[path = "../../formal/verus/calendar_proof.rs"]
+mod proof;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(super) const DAY: i64 = 86400;
@@ -25,9 +31,24 @@ const EPOCH: i64 = jan(1970) * DAY;
 
 // Called after validating the month. Each iteration adds exactly one
 // preceding month, with at most eleven lookups for December.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires m <= 13,
+    ensures
+        r == spec::month_start(y as int, m as int),
+        0 <= r <= 366,
+))]
 pub(super) fn days_before_month(y: i32, m: u8) -> i64 {
     let mut sum = 0;
     let mut i = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            1 <= i <= 13,
+            i <= m || i == 1,
+            m <= 13,
+            sum == spec::month_start(y as int, i as int),
+            0 <= sum <= 31 * (i - 1),
+        decreases 13 - i,
+    ))]
     while i < m {
         let len = match days_in_month(y, i) {
             Ok(n) => n as i64,
@@ -35,6 +56,11 @@ pub(super) fn days_before_month(y: i32, m: u8) -> i64 {
         };
         sum += len;
         i += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        proof::months(y as int);
+        assert(sum == spec::month_start(y as int, m as int));
     }
     sum
 }
@@ -168,6 +194,17 @@ fn parse_basic(bytes: [u8; 15]) -> LocalResult {
 }
 
 // Inputs come from a validated date and time. Both offsets count whole days.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires
+        0 <= january <= 3652059,
+        0 <= preceding <= 366,
+        1 <= day <= 31,
+        0 <= hour < 24,
+        0 <= minute < 60,
+        0 <= second < 60,
+    ensures
+        r == (january + preceding + day - 1) * DAY + hour * 3600 + minute * 60 + second,
+))]
 pub(super) fn civil_tick(
     january: i64,
     preceding: i64,
@@ -179,6 +216,7 @@ pub(super) fn civil_tick(
     let days = january + preceding + day - 1;
     days * DAY + hour * 3600 + minute * 60 + second
 }
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub(super) struct Date {
     pub y: i32,
@@ -186,9 +224,23 @@ pub(super) struct Date {
     pub d: u8,
     pub day: i64,
 }
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires 0 <= day < spec::year_start(10000),
+    ensures
+        r.day == day,
+        1 <= r.y <= 9999,
+        spec::valid(r.y as int, r.m as int, r.d as int),
+        spec::ordinal(r.y as int, r.m as int, r.d as int) == day,
+))]
 pub(super) fn date(day: i64) -> Date {
     debug_assert!(0 <= day && day < jan(10000));
     let (mut y, mut hi) = (1, 10000);
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            1 <= y < hi <= 10000,
+            spec::year_start(y as int) <= day < spec::year_start(hi as int),
+        decreases hi - y,
+    ))]
     while hi - y > 1 {
         let mid = (y + hi) / 2;
         if jan(mid) <= day {
@@ -197,9 +249,28 @@ pub(super) fn date(day: i64) -> Date {
             hi = mid
         }
     }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        proof::year_step(y as int);
+        proof::months(y as int);
+    }
     let mut d = day - jan(y) + 1;
     let mut m = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= day,
+            1 <= y <= 9999,
+            1 <= m <= 12,
+            d >= 1,
+            spec::month_start(y as int, m as int) + d <= spec::year_len(y as int),
+            spec::ordinal(y as int, m as int, d as int) == day,
+        decreases 13 - m,
+    ))]
     loop {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            proof::months(y as int);
+        }
         let len = match days_in_month(y, m) {
             Ok(n) => n as i64,
             Err(_) => panic!("invalid calendar month"),
