@@ -13,6 +13,8 @@ crate-type = ["cdylib", "rlib"]
 [features]
 # Calendar files: `occura_calendar.wasm`.
 calendar = ["occura-host/ical"]
+# Temporal specs: `occura_temporal.wasm`.
+temporal = []
 
 [dependencies]
 occura-host = { path = "../../host", default-features = false }

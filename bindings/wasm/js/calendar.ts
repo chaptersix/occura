@@ -1,6 +1,6 @@
 // Calendar files, for the module occura_calendar.wasm. docs/wasm.md describes
 // it. A page that needs only rules does not load this file.
-import { Batch, Occura, OccuraError } from "./occura.js";
+import { Batch, DEFAULT_EFFORT, Occura, OccuraError, Status } from "./occura.js";
 
 export * from "./occura.js";
 
@@ -43,6 +43,16 @@ interface CalendarExports {
   occura_calendar_method: RowText;
   occura_calendar_line: RowLine;
   occura_calendar_fault_line: RowLine;
+  occura_calendar_zone_versions: RowText;
+  occura_unmatched(
+    handle: bigint, effort: number, items: Address, room: number, out: Address,
+  ): number;
+}
+
+/** A time zone that a row used. */
+export interface ZoneVersion {
+  name: string;
+  version: string;
 }
 
 /** The module occura_calendar.wasm, which also has every call of {@link Occura}. */
@@ -113,6 +123,49 @@ export class Calendar extends Batch {
   /** The line that the fault of the row names, or null for a row that opened. */
   faultLine(row: number): number | null {
     return this.#line("occura_calendar_fault_line", row);
+  }
+
+  /** The name and version of every time zone that a row used, or null for a row that did not open. */
+  zoneVersions(row: number): ZoneVersion[] | null {
+    const { core } = this;
+    const at = rowNumber(row);
+    const lines = core.text((address, room) =>
+      this.#wasm.occura_calendar_zone_versions(this.handle, at, address, room, core.out),
+    ).split("\n");
+    if (core.value === 0n) return null;
+    const versions: ZoneVersion[] = [];
+    for (let i = 0; i + 1 < lines.length; i += 2) {
+      versions.push({ name: lines[i]!, version: lines[i + 1]! });
+    }
+    return versions;
+  }
+
+  /**
+   * The keys of the changed instances of a row that no rule contains, in
+   * ascending order. Throws if the row did not open.
+   */
+  unmatched(row: number, effort = DEFAULT_EFFORT): BigInt64Array {
+    if (!Number.isInteger(effort) || effort < 0 || effort > 0xffff_ffff) {
+      throw new RangeError(`effort is not an integer from 0 through 2^32 - 1: ${effort}`);
+    }
+    const { core } = this;
+    core.check(core.wasm.occura_batch_row(this.handle, rowNumber(row), core.out));
+    const schedule = core.value;
+    try {
+      // Ask again if the first room is too small.
+      let room = 64;
+      let items = core.scratch(room * 8);
+      let status = this.#wasm.occura_unmatched(schedule, effort, items, room, core.out);
+      if (status === Status["buffer-too-small"]) {
+        room = core.count;
+        items = core.scratch(room * 8);
+        status = this.#wasm.occura_unmatched(schedule, effort, items, room, core.out);
+      }
+      core.check(status);
+      return new BigInt64Array(core.buffer, items, core.count).slice();
+    } finally {
+      core.wasm.occura_close(schedule);
+    }
   }
 
   get #wasm(): CalendarExports {

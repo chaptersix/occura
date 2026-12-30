@@ -18,6 +18,16 @@
 - `status_message`, `Schedule.unmatched` and `Calendar.zone_versions` (#279).
 - `Rows` keeps loaded time zones between calls (#279).
 
+### WebAssembly module
+
+- A third module, `occura_temporal.wasm`, opens Temporal specs from typed arrays
+  (#279).
+- `statusMessage`, and in `occura_calendar.wasm` `zoneVersions` and
+  `unmatched` (#279).
+- A batch that keeps its text keeps loaded time zones between calls (#279).
+- The gzip limits are 230,000 bytes for `occura_wasm.wasm` and 330,000 for
+  `occura_calendar.wasm`, for these calls (#279).
+
 ### Host API
 
 - `Calendar::zone_versions` gives them for a row of a calendar file (#261).

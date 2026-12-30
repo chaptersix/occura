@@ -319,6 +319,7 @@ test("the module has every export of the small one, which cannot open a calendar
   assert.deepEqual(own.sort(), [
     "occura_calendar_fault_line", "occura_calendar_kind", "occura_calendar_line",
     "occura_calendar_method", "occura_calendar_open", "occura_calendar_uid",
+    "occura_calendar_zone_versions", "occura_unmatched",
   ]);
   await assert.rejects(OccuraCalendar.load(small), {
     name: "TypeError",
@@ -328,4 +329,23 @@ test("the module has every export of the small one, which cannot open a calendar
   const { icalendar, ...rest } = (await Occura.load(module)).versions();
   assert.equal(icalendar, "icalendar-v1");
   assert.deepEqual(rest, (await Occura.load(small)).versions());
+});
+
+test("the zones of a row and its unmatched instances", () => {
+  const file = [
+    "BEGIN:VCALENDAR", "VERSION:2.0",
+    "BEGIN:VEVENT", "UID:a", "DTSTART;TZID=America/New_York:20240603T120000",
+    "RRULE:FREQ=DAILY;COUNT=3", "END:VEVENT",
+    "BEGIN:VEVENT", "UID:a", "RECURRENCE-ID;TZID=America/New_York:20240610T120000",
+    "DTSTART;TZID=America/New_York:20240610T150000", "END:VEVENT",
+    "BEGIN:VEVENT", "UID:wrong", "DTSTART:20240631T090000Z", "END:VEVENT",
+    "END:VCALENDAR", "",
+  ].join("\r\n");
+  using calendar = occura.openCalendar(file);
+  const { tzdb } = occura.versions();
+  assert.deepEqual(calendar.zoneVersions(0), [{ name: "America/New_York", version: tzdb }]);
+  assert.equal(calendar.zoneVersions(1), null);
+  failsWith("invalid", () => calendar.zoneVersions(2));
+  assert.deepEqual(calendar.unmatched(0), BigInt64Array.of(1_718_035_200n));
+  failsWith("invalid", () => calendar.unmatched(1));
 });

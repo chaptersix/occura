@@ -156,8 +156,8 @@ and attaching the length.
 
 The handle answers as the plan of the engine does. It has every query of a
 handle but `previous`, which is `unsupported` with the reason `PreviousQuery`.
-The call is not in [the batches](#batches) or the
-WebAssembly module, and [the conformance file](testing.md#conformance-cases) has
+The call is not in [the batches](#batches). The
+[WebAssembly module](wasm.md#temporal-specs) `occura_temporal.wasm` has it, and [the conformance file](testing.md#conformance-cases) has
 no case for it. The [tests](../host/tests/temporal_spec.rs) compare it with the
 engine.
 

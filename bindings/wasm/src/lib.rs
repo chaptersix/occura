@@ -60,6 +60,11 @@ exports! { m:
         m.message(text, room, out)
     }
 
+    /// [`Module::status_message`].
+    fn occura_status_message(status: u32, reason: u32, text: usize, room: u32, out: usize) -> u32 {
+        m.status_message(status, reason, text, room, out)
+    }
+
     /// [`Module::versions`].
     fn occura_versions(text: usize, room: u32, out: usize) -> u32 {
         m.versions(text, room, out)
@@ -290,5 +295,49 @@ exports! { m:
     /// [`Module::calendar_line`] for the fault.
     fn occura_calendar_fault_line(handle: u64, row: u32, out: usize) -> u32 {
         m.calendar_line(handle, row, |c, row| c.fault_line(row), out)
+    }
+
+    /// [`Module::calendar_zone_versions`].
+    fn occura_calendar_zone_versions(handle: u64, row: u32, text: usize, room: u32, out: usize) -> u32 {
+        m.calendar_zone_versions(handle, row, text, room, out)
+    }
+
+    /// [`Module::unmatched`].
+    fn occura_unmatched(handle: u64, effort: u32, items: usize, room: u32, out: usize) -> u32 {
+        m.unmatched(handle, effort, items, room, out)
+    }
+}
+
+#[cfg(feature = "temporal")]
+exports! { m:
+    /// [`Module::temporal_open`].
+    fn occura_temporal_open(
+        cells: usize, calendars: u32, exclusions: u32,
+        ranges: usize, range_count: u32,
+        intervals: usize, interval_count: u32,
+        crons: usize, cron_count: u32,
+        bounds: usize, flags: u32,
+        zone: usize, zone_len: usize,
+        policy: usize, policy_len: usize,
+        length: usize, length_len: usize,
+        out: usize,
+    ) -> u32 {
+        let args = module::TemporalArgs {
+            cells,
+            calendars,
+            exclusions,
+            ranges,
+            range_count,
+            intervals,
+            interval_count,
+            crons,
+            cron_count,
+            bounds,
+            flags,
+            zone: (zone, zone_len),
+            policy: (policy, policy_len),
+            length: (length, length_len),
+        };
+        m.temporal_open(args, out)
     }
 }

@@ -4,7 +4,7 @@ use crate::problem::{Own, Problem};
 use core::fmt::Write;
 use occura_host::{
     After, Answers, Batch, Detail, Due, Earliest, Effort, Entries, Format, Groups, Handle,
-    NamedPolicy, Page, Pairs, Rows, Status, Stop, NO_ROW,
+    NamedPolicy, Page, Pairs, Rows, Status, Stop, ZoneCache, NO_ROW,
 };
 use std::{collections::BTreeMap, ops::Range, rc::Rc};
 
@@ -66,6 +66,8 @@ pub struct Module {
     /// run out.
     last: u64,
     problem: Option<Problem>,
+    /// The zones of the batches that keep their text, between calls.
+    zones: ZoneCache,
 }
 
 /// The address and length of a string.
@@ -147,7 +149,8 @@ macro_rules! with_batch {
             Some(Object::Batch($batch)) => $body,
             Some(Object::Rows(rows)) => {
                 let view = rows.view();
-                let $batch = view.rows()?;
+                let rows = view.rows()?;
+                let $batch = rows.with_cache(&mut $module.zones);
                 $body
             }
             _ => return Err(Problem::Own(Own::ClosedHandle)),
@@ -440,6 +443,20 @@ impl Module {
         status
     }
 
+    /// The message of the two codes of a batch row. The count is 0 for a code
+    /// that this build does not know.
+    pub fn status_message(
+        &mut self,
+        status: u32,
+        reason: u32,
+        address: usize,
+        room: u32,
+        out: usize,
+    ) -> u32 {
+        let text = occura_host::status_message(status, reason).unwrap_or_default();
+        self.write_text(&text, address, room, out)
+    }
+
     /// The versions as a JSON object.
     pub fn versions(&mut self, address: usize, room: u32, out: usize) -> u32 {
         let versions = occura_host::versions();
@@ -455,6 +472,8 @@ impl Module {
         json.push('}');
         #[cfg(feature = "calendar")]
         let _ = write!(json, r#","icalendar":"{}""#, versions.icalendar);
+        #[cfg(feature = "temporal")]
+        let _ = write!(json, r#","temporal_spec":"{}""#, versions.temporal_spec);
         json.push('}');
         self.write_text(&json, address, room, out)
     }
@@ -873,3 +892,8 @@ type Held = Batch;
 fn opened(rows: &Rows<'_>) -> Held {
     rows.open()
 }
+
+#[cfg(feature = "temporal")]
+mod temporal;
+#[cfg(feature = "temporal")]
+pub use temporal::TemporalArgs;

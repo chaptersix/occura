@@ -1,0 +1,29 @@
+{
+  "name": "occura",
+  "version": "0.0.0",
+  "private": true,
+  "description": "RRULE and cron recurrence in WebAssembly",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./target/js/occura.d.ts",
+      "default": "./target/js/occura.js"
+    },
+    "./calendar": {
+      "types": "./target/js/calendar.d.ts",
+      "default": "./target/js/calendar.js"
+    },
+    "./temporal": {
+      "types": "./target/js/temporal.d.ts",
+      "default": "./target/js/temporal.js"
+    },
+    "./occura_wasm.wasm": "./target/wasm32-unknown-unknown/release/occura_wasm.wasm",
+    "./occura_calendar.wasm": "./target/wasm32-unknown-unknown/release/occura_calendar.wasm",
+    "./occura_temporal.wasm": "./target/wasm32-unknown-unknown/release/occura_temporal.wasm"
+  },
+  "files": [
+    "target/js",
+    "target/wasm32-unknown-unknown/release/*.wasm"
+  ]
+}
