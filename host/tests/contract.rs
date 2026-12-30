@@ -699,4 +699,10 @@ fn reported_versions() {
     for policy in NamedPolicy::ALL {
         assert!(has(format!("| `{}` |", policy.name()), "|".into()));
     }
+    #[cfg(feature = "ical")]
+    {
+        let profile = include_str!("../../docs/icalendar.md");
+        let reported = format!("reports as `{}`", versions.icalendar);
+        assert!(profile.contains(&reported));
+    }
 }

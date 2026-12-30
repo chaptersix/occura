@@ -8,7 +8,7 @@ description = "Deterministic RRULE and cron recurrence with proleptic Gregorian 
 repository = "https://github.com/chaptersix/occura"
 keywords = ["recurrence", "rrule", "cron", "calendar", "scheduling"]
 categories = ["date-and-time", "no-std"]
-include = ["src/**", "tests/**", "README.md", "CHANGELOG.md", "LICENSE", "docs/*.md", "formal/*.lean"]
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE"]
 
 [features]
 default = ["recurrence"]
@@ -20,7 +20,7 @@ ical = ["recurrence"]
 
 [dependencies]
 jiff = { version = "1.1.1", default-features = false, features = ["alloc"], optional = true }
-jiff-tzdb = { version = "=1.0.0", optional = true }
+jiff-tzdb = { version = "1.0.0", optional = true }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
@@ -30,3 +30,10 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 inherits = "release"
 overflow-checks = true
 debug-assertions = true
+
+# For `mise run mutants`: optimized, so that the tests of one mutant take a
+# minute and not ten, and incremental, so that its build takes seconds.
+[profile.mutants]
+inherits = "test"
+opt-level = 2
+debug = "none"

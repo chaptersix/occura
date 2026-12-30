@@ -98,11 +98,13 @@ mistakes, not tampering. Save it as text with `to_string` and `parse`.
 [The type](../src/recurrence/cursor.rs) documents the versioned format.
 Stored occurrences still need the zone version beside them.
 
-`Series::snapshot` names only the zone of the series, and is None for a series in
-UTC. The starts and ends of overrides also depend on the zones given with
-`with_zone`, and the ends of a plan on the zone of its DTEND. Store the versions of
-those too, and recompute when one changes. A stored page or cursor of `overlapping`
-depends on the zone of a DTEND as well.
+`Plan::zone_versions` and `Series::zone_versions` return the name and version of
+every zone that the plan or series used, in the order of the names, each once.
+`snapshot` names only the zone of DTSTART or of the series. The starts and ends of
+overrides also depend on the zones given with `with_zone`, and the ends of a plan
+on the zone of its DTEND, so a stored page or cursor of `overlapping` depends on
+that too. Store every pair, and recompute when one changes. A zone of `with_zone`
+that no override names is not among them.
 
 To use data newer than the bundled release, build a zone with `Zone::new`.
 
@@ -117,9 +119,11 @@ strictly within ±24 hours, no more than 65,536 transitions and at least
 48 hours between changes for this table adapter.
 
 With feature `iana`, load `IanaZone::load("America/New_York")` and pass
-`zone.as_zone()`. This adapter uses Jiff to read bundled jiff-tzdb 1.0.0
-(IANA 2026f). The exact name must match the fragment. It never reads
-system zone files. It covers years 0001–9999, like caller tables, although
+`zone.as_zone()`. This adapter uses Jiff to read the zone data bundled in
+jiff-tzdb. The requirement is `1.0.0` and not exact, so Cargo may resolve a
+later 1.x release with other data. This repository locks and tests 1.0.0
+(IANA 2026f), and `version()` of a zone reports the release in use. The
+exact name must match the fragment. It never reads system zone files. It covers years 0001–9999, like caller tables, although
 Jiff timestamps end earlier. It
 [corrects Jiff](verification.md#zone-provider-contract) where the last listed
 transition of a zone meets its rule for later years.

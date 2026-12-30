@@ -56,7 +56,7 @@ theorem isolated (l s t day : Int) (hs : l-day < s) (ht : t < l+day)
     (spacing : 2*day ≤ t-s) : False := by omega
 
 /-- Field order follows Mapping. Compare local interval classification
-    (the widened Kani oracle) with the two UTC inverse tests. -/
+    with the two UTC inverse tests. -/
 inductive Mapping where
   | unique (u : Int)
   | gap (backward atTick forward : Int)

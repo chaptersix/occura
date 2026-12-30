@@ -1,12 +1,8 @@
-use super::columns::Rows;
+use super::{Rows, ZoneCache};
 use crate::handle::open_in;
 use crate::{Format, Handle, NamedPolicy, Stop};
-use alloc::{collections::BTreeMap, vec::Vec};
+use alloc::vec::Vec;
 use core::ops::Range;
-use occura::recurrence::{Error, IanaZone};
-
-/// Zones by name. Only bundled names enter, so the size is bounded.
-pub(super) type Zones<'a> = BTreeMap<&'a str, IanaZone>;
 
 #[derive(Debug)]
 pub(super) struct Entry {
@@ -39,7 +35,7 @@ type Key<'a> = (
 impl<'a> Rows<'a> {
     /// Open every row and keep the schedules. The columns can be freed.
     pub fn open(&self) -> Batch {
-        Batch::build(self, 0..self.len(), &mut Zones::new(), true)
+        Batch::build(self, 0..self.len(), &mut ZoneCache::new(), true)
     }
 
     fn key(&self, i: usize) -> Key<'a> {
@@ -53,28 +49,21 @@ impl<'a> Rows<'a> {
         )
     }
 
-    fn open_row(&self, i: usize, zones: &mut Zones<'a>) -> Result<Handle, Stop> {
+    fn open_row(&self, i: usize, zones: &mut ZoneCache) -> Result<Handle, Stop> {
         let (text, format, start, zone, policy, length) = self.key(i);
         let format = Format::from_name(format)?;
         let policy = policy.map(NamedPolicy::from_name).transpose()?;
-        let mut load = |name: &'a str| -> Result<IanaZone, Error> {
-            if let Some(zone) = zones.get(name) {
-                return Ok(zone.clone());
-            }
-            let loaded = IanaZone::load(name)?;
-            zones.insert(name, loaded.clone());
-            Ok(loaded)
-        };
+        let mut load = |name: &str| zones.load(name);
         open_in(format, text, start, zone, policy, length, &mut load)
     }
 }
 
 impl Batch {
     /// Open a range of rows. `share` is off only in tests.
-    pub(super) fn build<'a>(
-        rows: &Rows<'a>,
+    pub(super) fn build(
+        rows: &Rows<'_>,
         range: Range<usize>,
-        zones: &mut Zones<'a>,
+        zones: &mut ZoneCache,
         share: bool,
     ) -> Self {
         let first = if share {
@@ -130,7 +119,7 @@ impl Batch {
 
     /// For each row of a range, the position in it of the first row with the
     /// same schedule and cursor. Empty if no row repeats another.
-    pub(super) fn repeats(&self, range: Range<usize>, after: impl Fn(usize) -> i64) -> Vec<usize> {
+    pub(super) fn repeats(&self, range: Range<usize>, after: &dyn Fn(usize) -> i64) -> Vec<usize> {
         let n = range.len();
         let ids = self.rows[range].iter().enumerate();
         let mut keys: Vec<(usize, i64, usize)> = ids

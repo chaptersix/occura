@@ -452,7 +452,10 @@ impl Module {
             let comma = if i == 0 { "" } else { "," };
             let _ = write!(json, r#"{comma}"{}":"{profile}""#, format.name());
         }
-        json.push_str("}}");
+        json.push('}');
+        #[cfg(feature = "calendar")]
+        let _ = write!(json, r#","icalendar":"{}""#, versions.icalendar);
+        json.push('}');
         self.write_text(&json, address, room, out)
     }
 

@@ -12,6 +12,12 @@ use super::{
 };
 use alloc::{collections::BTreeSet, vec::Vec};
 use core::ops::Range;
+#[cfg(verus_keep_ghost)]
+#[allow(unused_imports)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+#[path = "../../formal/verus/spans_spec.rs"]
+mod spec;
 
 /// One item of a page of [`Spans`]: an occurrence with its start and end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -102,12 +108,29 @@ impl View {
     /// than `reach`.
     pub fn least(&self, reach: i64) -> i64 {
         let start = self.window.start;
-        start.ceil().min(start.floor.0 - reach + 1).max(self.from())
+        search_bound(start.floor.0, start.ceil(), reach, self.from())
     }
     /// Whether an occurrence that starts before `stop` overlaps the window.
     pub fn meets(&self, start: i64, end: i64) -> bool {
         end > self.window.start.floor.0 || start >= self.window.start.ceil()
     }
+}
+
+/// [`View::least`] of a window whose start rounds to `floor` and `ceil`, where
+/// `from` is the first second after the cursor. The minimum keeps a zero
+/// length that starts at the window.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires
+        spec::rounded(floor as int, ceil as int),
+        0 <= reach,
+    ensures
+        r == spec::search_bound(floor as int, ceil as int, reach as int, from as int),
+        forall|s: int, e: int|
+            from <= s && e - s <= reach && #[trigger] spec::meets(floor as int, ceil as int, s, e)
+                ==> r <= s,
+))]
+fn search_bound(floor: i64, ceil: i64, reach: i64, from: i64) -> i64 {
+    ceil.min(floor - reach + 1).max(from)
 }
 
 /// The items of an answer, up to a number that is wanted. The last of those is

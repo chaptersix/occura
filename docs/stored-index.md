@@ -35,7 +35,7 @@ strictly after now.
 | Cursor | The instant after which the next time was computed |
 | Next time | The value of `next(cursor)`, or nothing. Index this column |
 | Status | The status code of that call |
-| Versions | The engine, the tzdb and the profile of the row's format, from [`versions()`](host.md#versions) |
+| Versions | The engine, the tzdb and the profile of the row's format, from [`versions()`](host.md#versions). For a row of [a calendar](host.md#calendars) also `icalendar`, and in Rust `zone_versions` of the row |
 
 One rule holds for every row at all times:
 
@@ -124,6 +124,13 @@ wrong until they are computed again. Compare each row's versions with
 | Engine | All |
 | tzdb | Those with a zone |
 | Profile | Those with that format |
+| `icalendar` | Those of calendar files |
+| `zone_versions` of a calendar row | That row |
+
+A zone that a calendar file [defines itself](host.md#where-zones-come-from) has
+no part in `versions()`. `zone_versions`, which only Rust has, names it. Elsewhere,
+keep the file, or a hash of it, beside such a row and compute the row again when
+the file changes.
 
 Compute them with `next` of a batch and `After::Each`, each row after its own
 stored cursor, and store the result with the new versions. Do not use now as

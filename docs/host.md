@@ -18,7 +18,9 @@ selects the parser and translates the result.
 | `overlapping(start, end, max_items, effort)` | A page of the [occurrences that overlap](#overlapping-occurrences) `[start, end)`, with their ends |
 | `resume_overlapping(start, end, last_start, last_key, max_items, effort)` | The page after the cursor `(last_start, last_key)` of the same window |
 | `end_of(start, effort)` | The end of the occurrence at `start`, or nothing if none starts there |
-| `versions()` | The versions below. It cannot fail |
+| `unmatched(effort)` | The keys of the [changed instances that no rule contains](#calls-on-rows) |
+| `versions()` | The [versions](#versions). It cannot fail |
+| `open_temporal_spec(spec, zone, policy, length)` | A handle of [a Temporal spec](#temporal-specs) |
 | `open_calendar(text, zone, policy, zones)` | The events of [a calendar file](#calendars), one per row |
 
 The same schedules can be queried [many at a time](#batches).
@@ -27,6 +29,12 @@ Every result is a [status code](#status-codes) and, for status 0 alone, a
 value. In Rust that is `Result<T, Stop>`, where `Ok` is status 0 and `Stop`
 holds the status and a [reason code](#reason-codes). `Status::of` gives the
 status of either.
+
+A batch gives the two codes as numbers. `Status::from_code` and
+`Detail::from_code` turn them back, with nothing for a number that they do not
+know, and `status_message(status, reason)` gives the displayed `Stop` of both,
+or `ok`. No row has to be asked again for its message. The bindings do not have
+these functions.
 
 Instants are signed Unix seconds, without leap seconds, in years 1 through
 9999. Any other number is `out-of-range`. The end of a window is an instant
@@ -117,6 +125,42 @@ This table is about the argument. In the text of a fragment, a DURATION of zero 
 [a DTEND equal to DTSTART](rfc5545.md#an-end-equal-to-the-start) are valid: an occurrence
 then ends when it starts, or after one day for a DATE.
 
+## Temporal specs
+
+`open_temporal_spec(spec, zone, policy, length)` compiles the time selection of
+a [Temporal `ScheduleSpec`](temporal.md) from flat values, so no JSON or
+Protobuf is read. A `TemporalSpec` holds:
+
+| Member | `ScheduleSpec` field | Value |
+|---|---|---|
+| `calendars` | `structured_calendar` | A list of `TemporalCalendar` |
+| `intervals` | `interval` | A list of `[every, phase]` in seconds |
+| `cron_strings` | `cron_string` | A list of [strings](temporal.md#cron-strings), `@every` included |
+| `exclusions` | `exclude_structured_calendar` | A list of `TemporalCalendar` |
+| `start`, `end` | `start_time`, `end_time` | Inclusive instants, or none |
+
+A `TemporalCalendar` has the lists `second`, `minute`, `hour`, `day_of_month`,
+`month`, `year` and `day_of_week` of ranges `[start, end, step]`, and a
+`comment`. No default is filled in: an empty `year` is every year and any other
+empty field selects nothing.
+
+The zone is that of [`open`](#opening-a-schedule), and stands for
+`timezone_name`. A cron string that names a zone needs it: without one the
+status is `missing-zone`, and another one is `invalid` with the reason
+`TemporalZoneConflict`. No policy is `literal-clock`. The length is that of
+`open`.
+
+The call reports the first problem of these steps: the members of the spec in
+the order of the table, the syntax of the length, loading the zone, compiling,
+and attaching the length.
+
+The handle answers as the plan of the engine does. It has every query of a
+handle but `previous`, which is `unsupported` with the reason `PreviousQuery`.
+The call is not in [the batches](#batches), the Python package or the
+WebAssembly module, and [the conformance file](testing.md#conformance-cases) has
+no case for it. The [tests](../host/tests/temporal_spec.rs) compare it with the
+engine.
+
 ## Effort
 
 `effort` is an upper bound on the work of one query, from 0 through 2³² − 1.
@@ -178,7 +222,8 @@ occurs before the cursor, back to year 1, and never `known-empty`. The last
 second of year 9999 is an occurrence that `next` reaches and `previous` does
 not.
 
-With an RRULE format it is `unsupported` with the reason `PreviousQuery`,
+With an RRULE format or [a Temporal spec](#temporal-specs) it is `unsupported`
+with the reason `PreviousQuery`,
 even if the schedule is empty. A cursor that is not an instant is
 `out-of-range` before that. Batches have no `previous`.
 
@@ -201,7 +246,17 @@ with its values. Two values accept the same calls:
   for `earliest`, a copy of `best`.
 * `Rows::open()` opens every row and returns a `Batch`, which owns the
   compiled plans for repeated calls. It cannot fail: a row that does not open
-  keeps its status. `Batch::get(row)` gives the handle of one row.
+  keeps its status. `Batch::get(row)` gives the handle of one row. That is
+  `batch.row(row)` in [Python](../bindings/python/README.md) and `batch.row(row)`
+  in [WebAssembly](wasm.md).
+
+A caller that reads many sets of rows, such as one chunk of a column at a time,
+can keep the loaded zones between them. `rows.with_cache(&mut cache)` is a
+`CachedRows` with the calls of `Rows` and `open`, over a `ZoneCache` that
+starts as `ZoneCache::new()`. Each call loads only the zones that the cache does
+not have, and leaves them there. Only bundled names enter, so it cannot grow
+past the number of those. It changes no result, status, reason or effort. A
+call borrows it mutably, so threads that run at the same time need one each.
 
 | Call | Value |
 |---|---|
@@ -237,9 +292,9 @@ whatever its query needs or its status is. A call therefore attempts at most
 `call` has no effect. The engine does not report what a query used, so `call`
 is a bound and not a measurement.
 
-**Continuing.** If `call` runs out, or the items of a row do not fit in the
-room that is left, the call returns the row to continue from. That row and
-those after it are `not-attempted`, and no item belongs to them. Call again
+**Continuing.** If `call` runs out, the items of a row do not fit in the
+room that is left, or the call is [cancelled](#cancellation), the call returns
+the row to continue from. That row and those after it are `not-attempted`, and no item belongs to them. Call again
 with a range from that row and the matching part of each slice. The outputs
 together equal those of one call without the limit. A row whose pairs did not
 fit is evaluated again. `Rows` also opens the rest of its chunk again: at most
@@ -248,6 +303,24 @@ fit is evaluated again. `Rows` also opens the rest of its chunk again: at most
 `due` and `spans` write at most `max_items` for a row in all. For a row with
 more, pass its last instant to `resume` of its handle after `due`, and the
 start and key of its last entry to `resume_overlapping` after `spans`.
+
+### Cancellation
+
+`rows.until(&flag)` and `batch.until(&flag)` take an `AtomicBool` and have the
+five calls above. So does `rows.until(&flag).with_cache(&mut cache)`. A call
+reads the flag before each row, and `Rows` also before it opens a chunk. Once
+the flag is true, the call returns as when `effort.call` runs out, with the row
+to continue from. That row and those after it are `not-attempted` and have no
+items. The rows before it are answered in full. A flag that is already true
+gives the first row of the range. A range without rows, or one whose rows are all answered,
+returns no row whatever the flag says. A call that does not fit together fails
+as it does without one.
+
+This is cooperative. A query that has started ends by itself, within
+`effort.row`, and so does opening a chunk, of at most 4,096 rows. `open` takes
+no flag. The call only reads it, so clear it before the call that resumes. The
+load is relaxed and orders no other memory. The result does not say why a call
+stopped, so read the flag to tell. The bindings cannot cancel.
 
 **Reductions.** `best` keeps what it holds, so it can be passed on to the next
 call. For `earliest`, start with `len` 0. For `least`, start with every row
@@ -264,7 +337,7 @@ Any division into ranges gives the same results, so threads can share a
 **Sharing.** Equal rows are opened once, and equal rows with an equal cursor
 are answered once in a call. Each zone is loaded once. For `Rows` this holds
 within a chunk of at most 4,096 rows, which ends early once its text has 1
-MiB, and zones are kept for the whole call. The first chunks of a call are
+MiB, and zones are kept for the whole call, or in a `ZoneCache` for later ones. The first chunks of a call are
 smaller: 16 rows, then as many as the call has passed. Rows with text over
 65,536 bytes or a name or start over 255 are refused one by one. A length over
 255 bytes can be valid and is opened by itself. A `Batch` call with repeated
@@ -291,8 +364,9 @@ instances. A component without a UID has a row of its own, and is
 | `method(row)` | The METHOD of the row's calendar object as written, or nothing |
 | `line(row)` | The line where the first component of the row begins, from 1 |
 | `fault_line(row)` | The line that [the fault](icalendar.md#faults-of-a-row) of the row names, or nothing for a row that opened |
+| `zone_versions(row)` | The name and version of every [time zone that the row used](engine.md#zone-snapshots-and-stored-results), or nothing for a row that did not open |
 
-The last five have no value past the last row. A row with a METHOD is
+The last six have no value past the last row. `zone_versions` is in Rust alone. A row with a METHOD is
 [a message](icalendar.md#method) about an event and not a stored event. It is
 opened as any other.
 
@@ -348,7 +422,9 @@ object can define names of its own, each by a [VTIMEZONE](icalendar.md#zones-fro
   that no row asks for has no effect, whatever is in it.
 * `versions()` does not describe an answer that used a definition. The version of the IANA
   data can change without a change of that answer, and the file can change without a
-  change of the version. Keep the file, or a hash of it, beside such an answer.
+  change of the version. `zone_versions` of the row names the definition, by a hash of
+  its offsets. Elsewhere than in Rust, keep the file, or a hash of it, beside such an
+  answer.
 * All definitions of one call can take at most 100,000,000
   [units of work](icalendar.md#the-allowance-of-a-file), about a second. That is enough
   for at least 100 different definitions with two yearly rules each, and in fact for some
@@ -374,13 +450,24 @@ schedule in these points:
 
 For both, an instant out of range comes first.
 
-There is no call yet for the changed instances that no rule contains.
+`unmatched(effort)` on the handle of a row gives the keys of the changed
+instances that no rule contains, in ascending order. Each stands as an
+occurrence at its own time. A handle of any other kind has no changed instances
+and gives none. The [engine contract](engine.md#queries-for-starts) says what a
+key that names no instance is, and `effort` is for all keys together. The call
+is in Rust alone. The batches, the Python package and the WebAssembly module do
+not have it.
 
 ## Versions
 
 `versions()` returns the version of the engine, the version of the bundled
-IANA data and the profile of each format. A profile changes when the
-documented meaning of an input that it accepts changes. Store the versions
+IANA data, the profile of each format, as `temporal_spec` that of
+[a Temporal spec](#temporal-specs) and, as `icalendar`, that by which
+[calendar files](#calendars) are read. A profile changes when the
+documented meaning of an input that it accepts changes. `icalendar` is the
+[profile of calendar files](icalendar.md), and exists only with the feature
+`ical`. The [WebAssembly module](wasm.md) without calendar files does not
+report it. Store the versions
 beside instants or cursors that you keep, and compute them again when one
 changes.
 

@@ -30,20 +30,28 @@ struct Versions {
     tzdb: String,
     /// The profile of each format, by its name.
     profiles: Py<PyDict>,
+    /// The profile by which `open_calendar` reads a calendar file.
+    icalendar: &'static str,
 }
 
 #[pymethods]
 impl Versions {
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
         let profiles = self.profiles.bind(py).repr()?;
-        let Self { engine, tzdb, .. } = self;
+        let Self {
+            engine,
+            tzdb,
+            icalendar,
+            ..
+        } = self;
         Ok(format!(
-            "Versions(engine='{engine}', tzdb='{tzdb}', profiles={profiles})"
+            "Versions(engine='{engine}', tzdb='{tzdb}', profiles={profiles}, \
+             icalendar='{icalendar}')"
         ))
     }
 }
 
-/// The versions of the engine, the zone data and each format's profile.
+/// The versions of the engine, the zone data and each profile.
 #[pyfunction]
 fn versions(py: Python<'_>) -> PyResult<Versions> {
     let versions = occura_host::versions();
@@ -55,6 +63,7 @@ fn versions(py: Python<'_>) -> PyResult<Versions> {
         engine: versions.engine,
         tzdb: versions.tzdb,
         profiles: profiles.unbind(),
+        icalendar: versions.icalendar,
     })
 }
 

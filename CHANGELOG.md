@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+### Engine
+
+- `Plan::zone_versions` and `Series::zone_versions` give the name and version of
+  every time zone that the plan or series used, the zone of a DTEND and those of
+  overrides included (#261).
+
+### Python package
+
+- `Batch.row(row)` returns the `Schedule` of one row, also of a calendar file
+  (#261).
+
+### Host API
+
+- `Calendar::zone_versions` gives them for a row of a calendar file (#261).
+- `Handle::unmatched` gives the keys of the changed instances that no rule
+  contains, for a row of a calendar file (#261).
+- `versions()` reports the profile by which calendar files are read, as
+  `icalendar`, `icalendar-v1`. It is in the Python package and in
+  `occura_calendar.wasm` (#261).
+- `Rows::until` and `Batch::until` take an `AtomicBool` that cancels a batch
+  call before its next row. The call returns the row to continue from, as when
+  its effort runs out (#276).
+- `Status::from_code`, `Detail::from_code` and `status_message` turn the codes
+  of a batch row back into a status, a reason and their text (#275).
+
+### Packaging
+
+- The `jiff-tzdb` requirement is `1.0.0` and no longer exactly `=1.0.0`, so an
+  application can resolve a later compatible release, with its zone data.
+- The published crate no longer holds the `tests/` directory, `docs/` or the
+  Lean proofs. Unit tests under `src/` still ship.
+
 ### Observable behaviour changes
 
 List here any change to results, errors, defaults or the work budget at
@@ -176,6 +208,8 @@ which a query returns `BudgetExceeded`.
 
 ### Added
 
+- `ZoneCache` and `Rows::with_cache` in the host API keep loaded zones from one
+  batch call to the next, without changing a result or its effort (#274).
 - `Length`, the length of an occurrence in days and seconds. A plan takes it
   from DTEND or DURATION, or from `lasting` on `Plan`, `CronPlan` and
   `SpecPlan`, and `end_of` on them gives the end of the occurrence at a start.
@@ -221,6 +255,10 @@ which a query returns `BudgetExceeded`.
   `Spec::compile_in` requires a zone of that name. A weekday item `1-7`
   includes Sunday, which Temporal server 1.33.0 drops (#27).
 - Optional `iana` and `std` features.
+- `open_temporal_spec` in the host API compiles a Temporal `ScheduleSpec` from
+  `TemporalSpec`, flat lists of integers and cron strings, without JSON or
+  Protobuf. `versions()` reports its profile as `temporal_spec`
+  ([the contract](docs/host.md#temporal-specs), #277).
 - `open_calendar` in the host API opens a calendar file as a batch with one row for
   each event, with its type, UID, METHOD, line and the line of its fault. Rows can be moved instances, so
   the key of an item can differ from its start. It is behind the default feature
