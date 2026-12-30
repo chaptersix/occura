@@ -33,6 +33,9 @@ mod proof;
 mod spec;
 #[cfg(verus_keep_ghost)]
 pub(super) use proof::index as spec_index;
+#[cfg(verus_keep_ghost)]
+#[allow(unused_imports)]
+pub(super) use proof::{below as spec_below, ordered as spec_ordered, rises as spec_rises};
 
 /// The offset `before` applies strictly before `at`, `after` from `at`.
 #[cfg_attr(verus_keep_ghost, verus_verify)]

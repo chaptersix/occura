@@ -9,7 +9,7 @@ use vstd::prelude::*;
 use crate::gregorian_spec as spec;
 #[cfg(verus_keep_ghost)]
 #[path = "../../formal/verus/calendar_proof.rs"]
-mod proof;
+pub(super) mod proof;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(super) const DAY: i64 = 86400;

@@ -1,16 +1,23 @@
 //! Full local periods precede clipping by DTSTART, query bounds and UNTIL.
 //! Index the ordered product instead of allocating one entry per second.
 use super::{
-    calendar::{date, jan, Date, DAY, END},
+    calendar::{date, days_before_month, jan, Date, DAY, END},
     rule::Freq::*,
     RRule,
 };
-use crate::days_in_month;
 use alloc::vec::Vec;
 #[cfg(verus_keep_ghost)]
 #[allow(unused_imports)]
 use vstd::prelude::*;
+// Ghost code for Verus, as in `transition.rs`.
+#[cfg(verus_keep_ghost)]
+#[path = "../../formal/verus/period_proof.rs"]
+mod proof;
+#[cfg(verus_keep_ghost)]
+#[path = "../../formal/verus/period_spec.rs"]
+mod spec;
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub(super) struct Period {
     pub start: i64,
@@ -18,23 +25,37 @@ pub(super) struct Period {
 }
 
 // A fixed-size period counts seconds. Monthly and yearly rules count months.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(super) struct Grid {
     base: i64,
     stride: i64,
     width: i64,
     months: bool,
 }
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires 0 <= day < spec::DAYS,
+    ensures
+        r == spec::month_of(day as int),
+        spec::in_month(r as int, day as int),
+))]
 fn month(day: i64) -> i64 {
     let d = date(day);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        let m = (d.y - 1) * 12 + d.m - 1;
+        assert(m / 12 + 1 == d.y && m % 12 + 1 == d.m);
+        proof::month_step(m);
+        proof::month_unique(m, day as int);
+    }
     i64::from((d.y - 1) * 12 + i32::from(d.m) - 1)
 }
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires 0 <= m <= spec::MONTHS + 12,
+    ensures r == spec::month_day(m as int) * DAY,
+))]
 fn month_start(m: i64) -> i64 {
     let y = (m / 12 + 1) as i32;
-    let start = jan(y)
-        + (1..=(m % 12) as u8)
-            .map(|i| i64::from(days_in_month(y, i).unwrap()))
-            .sum::<i64>();
-    start * DAY
+    (jan(y) + days_before_month(y, (m % 12 + 1) as u8)) * DAY
 }
 
 // Rank of the first fixed-grid occurrence at or after the query lower bound.
@@ -79,7 +100,35 @@ impl Grid {
             stride: width * i64::from(rule.interval),
         }
     }
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        requires
+            self.wf(),
+            self.seekable(lower as int),
+        ensures
+            r == self.seek_of(lower as int),
+            0 <= r,
+            forall|i: int| 0 <= i < r ==> #[trigger] self.end_of(i) <= lower,
+            lower < spec::era_end() ==> forall|i: int| 0 <= i < r ==> #[trigger] self.present(i),
+            self.present(r + 1) ==> lower < self.start_of(r + 1),
+    ))]
     pub fn seek(&self, lower: i64) -> i64 {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            proof::seek_rises(*self, lower as int, lower as int);
+            assert forall|i: int| 0 <= i < self.seek_of(lower as int) implies
+                #[trigger] self.end_of(i) <= lower by
+            {
+                proof::seek_skips(*self, lower as int, i);
+            }
+            assert forall|i: int| 0 <= i < self.seek_of(lower as int) && lower < spec::era_end() implies
+                #[trigger] self.present(i) by
+            {
+                proof::seek_skips(*self, lower as int, i);
+            }
+            if self.present(self.seek_of(lower as int) + 1) {
+                proof::seek_reaches(*self, lower as int);
+            }
+        }
         let x = if self.months {
             month(lower.clamp(0, END - 1) / DAY)
         } else {
@@ -87,18 +136,59 @@ impl Grid {
         };
         (x - self.base).max(0) / self.stride
     }
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        requires
+            self.wf(),
+            0 <= index,
+            index * self.step() <= i64::MAX - spec::era_end(),
+        ensures
+            r is Some <==> self.present(index as int),
+            r matches Some(p) ==> self.is_period(index as int, p),
+    ))]
     pub fn period(&self, index: i64) -> Option<Period> {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(0 <= index * self.stride) by (nonlinear_arith)
+                requires 0 <= index, 0 <= self.stride;
+            if self.present(index as int) {
+                proof::period_bounds(*self, index as int);
+            }
+        }
         let x = self.base + index * self.stride;
         if self.months {
-            (x < 9999 * 12).then(|| Period {
-                start: month_start(x),
-                end: month_start(x + self.width),
-            })
+            (x < 9999 * 12).then(
+                #[cfg_attr(verus_keep_ghost, verus_spec(r: Period =>
+                    requires
+                        self.wf(),
+                        self.monthly(),
+                        x == self.origin(index as int),
+                        0 <= x < spec::MONTHS,
+                    ensures
+                        r.start == self.start_of(index as int),
+                        r.end == self.end_of(index as int),
+                ))]
+                || Period {
+                    start: month_start(x),
+                    end: month_start(x + self.width),
+                },
+            )
         } else {
-            (x < END).then(|| Period {
-                start: x.max(0),
-                end: (x + self.width).min(END),
-            })
+            (x < END).then(
+                #[cfg_attr(verus_keep_ghost, verus_spec(r: Period =>
+                    requires
+                        self.wf(),
+                        !self.monthly(),
+                        x == self.origin(index as int),
+                        x < spec::era_end(),
+                    ensures
+                        r.start == self.start_of(index as int),
+                        r.end == self.end_of(index as int),
+                ))]
+                || Period {
+                    start: x.max(0),
+                    end: (x + self.width).min(END),
+                },
+            )
         }
     }
     pub fn first_grid_hit(&self, seed: i64, lower: i64) -> i64 {
@@ -134,7 +224,20 @@ impl Grid {
         let tick = seed + index * self.stride;
         (tick < END).then_some(tick)
     }
-    #[cfg(feature = "iana")]
+    #[cfg(any(feature = "iana", verus_keep_ghost))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        requires
+            self.steps(),
+            spec::dense_domain(seed as int, lo as int, offset as int),
+        ensures
+            r is Some <==> seed >= spec::day_length() && self.dense(seed as int, lo as int),
+            r matches Some(hit) ==> ({
+                let rank = self.rank_of(seed as int, lo as int, offset as int);
+                let tick = self.tick_of(seed as int, rank, offset as int);
+                &&& hit == (if rank < limit { Some(tick as i64) } else { None })
+                &&& lo <= tick < lo + self.step()
+            }),
+    ))]
     pub fn counted_next(&self, seed: i64, lo: i64, offset: i64, limit: i64) -> Option<Option<i64>> {
         // Every prefix label must be resolvable and spend exactly one slot.
         // Keep all its possible images inside the supported instant domain.
@@ -142,22 +245,43 @@ impl Grid {
             return None;
         }
         let (rank, hit) = self.dense_hit(seed, lo, offset)?;
-        Some((rank < limit).then_some(hit))
+        Some(if rank < limit { Some(hit) } else { None })
     }
     #[cfg(feature = "iana")]
     pub fn dense_next(&self, seed: i64, lo: i64, offset: i64) -> Option<i64> {
         self.dense_hit(seed, lo, offset).map(|(_, hit)| hit)
     }
-    #[cfg(feature = "iana")]
+    #[cfg(any(feature = "iana", verus_keep_ghost))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        requires
+            self.steps(),
+            0 <= seed,
+            spec::dense_domain(seed as int, lo as int, offset as int),
+        ensures
+            r is Some <==> self.dense(seed as int, lo as int),
+            r matches Some((rank, hit)) ==> {
+                &&& rank == self.rank_of(seed as int, lo as int, offset as int)
+                &&& 0 <= rank
+                &&& hit == self.tick_of(seed as int, rank as int, offset as int)
+                &&& lo <= hit < lo + self.step()
+                &&& forall|i: int| 0 <= i < rank ==>
+                    #[trigger] self.tick_of(seed as int, i, offset as int) < lo
+            },
+    ))]
     fn dense_hit(&self, seed: i64, lo: i64, offset: i64) -> Option<(i64, i64)> {
         if self.months || self.stride > DAY || seed > lo - DAY {
             return None;
         }
         let rank = first_index(seed, lo + offset, self.stride);
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            proof::rank_fits(*self, seed as int, lo as int, offset as int);
+        }
         Some((rank, seed + rank * self.stride - offset))
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 enum Field<'a> {
     One(u8),
@@ -175,12 +299,21 @@ impl<'a> Field<'a> {
             (values.is_empty() || values.contains(&current)).then_some(Self::One(current))
         }
     }
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures r == self.count(),
+    ))]
     fn len(self) -> usize {
         match self {
             Self::One(_) => 1,
             Self::Many(v) => v.len(),
         }
     }
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        requires 0 < self.count(),
+        ensures
+            r == self.value(*old(index) as int % self.count()),
+            *final(index) == *old(index) as int / self.count(),
+    ))]
     fn take(self, index: &mut usize) -> i64 {
         let n = *index % self.len();
         *index /= self.len();
@@ -193,6 +326,13 @@ impl<'a> Field<'a> {
 
 // BYSETPOS counts from either end of the complete period. The product
 // contains at most 366 * 24 * 60 * 60 slots, so both ends fit in i64.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires size <= i64::MAX,
+    ensures
+        r is Some <==> spec::rank_in(size as int, position as int) is Some,
+        r matches Some(k) ==> k < size
+            && spec::rank_in(size as int, position as int) == Some(k as int),
+))]
 fn position_rank(size: usize, position: i16) -> Option<usize> {
     let n = size as i64;
     let p = position as i64;
@@ -220,6 +360,7 @@ fn collect_positions(size: usize, requested: &[i16]) -> (Vec<usize>, usize) {
     (ranks, count)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(super) struct Product<'a> {
     days: Vec<i64>,
     hours: Field<'a>,
@@ -229,7 +370,18 @@ pub(super) struct Product<'a> {
     size: usize,
 }
 impl Product<'_> {
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        requires self.wf(), i < self.raw(),
+        ensures
+            r == self.decode(i as int),
+            0 <= r < spec::era_end(),
+    ))]
     fn at(&self, mut i: usize) -> i64 {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            proof::slot_digits(self, i as int);
+            proof::decode_selects(self, i as int);
+        }
         let s = self.seconds.take(&mut i);
         let m = self.minutes.take(&mut i);
         let h = self.hours.take(&mut i);
@@ -239,6 +391,12 @@ impl Product<'_> {
         self.size
     }
     /// The item that `iter` yields at `i`, which must be less than the length.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        requires self.wf(), i < self.items(),
+        ensures
+            r == self.decode(self.slot(i as int)),
+            0 <= r < spec::era_end(),
+    ))]
     pub fn label(&self, i: usize) -> i64 {
         self.at(self.positions.get(i).copied().unwrap_or(i))
     }
@@ -413,6 +571,20 @@ fn fixed_seek_period_edges() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn no_period_begins_at_the_end_of_the_era() {
+    for (base, width, months) in [(9999 * 12 - 1, 1, true), (END - 1, 1, false)] {
+        let grid = Grid {
+            base,
+            width,
+            stride: width,
+            months,
+        };
+        assert!(grid.period(0).is_some());
+        assert!(grid.period(1).is_none());
     }
 }
 

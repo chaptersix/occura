@@ -115,8 +115,8 @@ for limitations, [testing](docs/testing.md) for model and fuzz tests, and
 [verification](docs/verification.md) for the exact scope of the proofs.
 CI checks three things. Lean proves laws of mathematical models of the
 algorithms. [Verus](https://github.com/verus-lang/verus) proves stated
-contracts of selected Rust functions: the successor across a single offset
-change, DST resolution of a local label, the validation and lookup of a
+contracts of selected Rust functions: the Gregorian calendar, the arithmetic
+of period selection, the successor across a single offset change, DST resolution of a local label, the validation and lookup of a
 transition table, and the lower bound of the overlap search. Independent reference models, property tests and fuzzers
 test the rest. An earlier Anneal experiment, which checked
 selected Rust functions on a pinned compiler, is archived on the

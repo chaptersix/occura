@@ -44,9 +44,11 @@ make a proof pass, and keep ordinary tests. Approved Verus kernels (#264):
 * `transition.rs`: `Lattice::successor` and helpers (`tick`, `index`, `least`,
   `earlier`, `consumes_every_label`, `first_index`)
 * `calendar.rs`: `jan`, `date`, civil↔ordinal conversion, `days_in_month`,
-  `is_valid_date`
+  `is_valid_date`, `is_leap_year`
 * `resolution.rs` & `zone.rs`: DST `classify`/`resolve`, table lookup & validation
-* `period.rs`: `Grid::seek`, `Grid::period`, `Grid::counted_next`, `Product` rank/decode
+* `period.rs`: `Grid::seek`, `Grid::period`, `Grid::counted_next`, `Product` rank/decode,
+  `month`, `month_start`, `Grid::dense_hit`, `Field::take`, `Field::len`,
+  `position_rank`
 * `spans.rs`: overlap search lower-bound arithmetic
 
 Adding any other function to Verus requires explicit user approval.
