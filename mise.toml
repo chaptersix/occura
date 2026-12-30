@@ -291,7 +291,7 @@ checksum = "sha256:168e74a381e01c4d6d322f04dc72ab08fec416cbfb3aaa7805f209231f61a
 # Without the iana feature the run needs no dependencies. The macOS build
 # is pinned but has not been run. See docs/verification.md.
 [tasks.verus]
-description = "Verify with Verus: the one-change successor, DST resolution, table lookup and the overlap search bound"
+description = "Verify with Verus: the calendar, period selection, the one-change successor, DST resolution, table lookup and the overlap search bound"
 run = "verus src/lib.rs --crate-type lib --crate-name occura --edition 2021 --cfg 'feature=\"recurrence\"' --no-cheating"
 
 [tasks.verus.tools]

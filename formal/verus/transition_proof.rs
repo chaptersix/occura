@@ -21,14 +21,26 @@ verus! {
 pub(in crate::recurrence) open spec fn index(seed: int, x: int, stride: int) -> int {
     if x <= seed { 0 } else { (x - seed + stride - 1) / stride }
 }
-pub(super) proof fn ordered(d: int, i: int, j: int)
+pub(in crate::recurrence) proof fn ordered(d: int, i: int, j: int)
     requires 0 < d, i < j,
     ensures i * d + d <= j * d,
 {
     assert(i * d + d <= j * d) by (nonlinear_arith) requires 0 < d, i + 1 <= j;
 }
+pub(in crate::recurrence) proof fn rises(seed: int, a: int, b: int, d: int)
+    requires 0 < d, a <= b,
+    ensures 0 <= index(seed, a, d) <= index(seed, b, d),
+{
+    reveal(index);
+    if seed < a {
+        vstd::arithmetic::div_mod::lemma_div_pos_is_pos(a - seed + d - 1, d);
+        vstd::arithmetic::div_mod::lemma_div_is_ordered(a - seed + d - 1, b - seed + d - 1, d);
+    } else if seed < b {
+        vstd::arithmetic::div_mod::lemma_div_pos_is_pos(b - seed + d - 1, d);
+    }
+}
 /// `index` is adjoint to the label map.
-pub(super) proof fn below(seed: int, x: int, d: int, i: int)
+pub(in crate::recurrence) proof fn below(seed: int, x: int, d: int, i: int)
     requires 0 < d, 0 <= i,
     ensures i < index(seed, x, d) <==> seed + i * d < x,
 {

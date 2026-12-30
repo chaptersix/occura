@@ -11,7 +11,9 @@ current Rust.
 
 The checks have separate jobs. [Lean](#core-model-checks) proves laws of
 mathematical models of the algorithms. Verus proves stated contracts of
-selected Rust functions: the [one-change
+selected Rust functions: the [calendar
+conversions](#verus-proof-of-the-calendar), [period
+selection](#verus-proof-of-period-selection), the [one-change
 successor](#verus-proof-of-the-one-change-successor) with its helpers,
 [DST resolution and table
 lookup](#verus-proof-of-dst-resolution-and-table-lookup), and the [lower
@@ -1731,9 +1733,10 @@ result to the full ordered civil period and arbitrary BYSETPOS lists,
 assuming the selected axes meet the model’s ordering, size and value
 conditions. The theorem includes empty products.
 
-The proof is conditional. No machine check shows that the Rust field reads and
-their caller meet these contracts. Caller rank bounds and general Rust
-selection remain open.
+The Lean proof is conditional. No machine check links the Rust to these
+model contracts. [Verus](#verus-proof-of-period-selection) proves contracts
+of the Rust field reads and decoder under its own preconditions. Caller rank
+bounds and general Rust selection remain open.
 
 ### Signed position selection
 
@@ -1747,8 +1750,8 @@ empty list. The proof composes with Clipping for each complete period.
 
 Positions.assembled lifts a local rank contract to the ordered list given
 the sort and deduplication contract.
-The link from the Rust `position_rank` helper to that contract is not
-proved.
+[Verus](#verus-proof-of-period-selection) proves the arithmetic of the Rust
+`position_rank` helper. No machine check links its contract to this model.
 
 The caller must establish the size and position bounds, execute the
 correct calls, and retain exactly their successful ranks in strict order.
@@ -2051,7 +2054,9 @@ checks signed arithmetic for the initial seek within the civil horizon.
 These statements concern rule candidates before exclusions or additions.
 Verus proves a contract of
 [first_index](../src/recurrence/period.rs). No machine check links that
-contract to Lean's firstIndex, and its callers remain unproved.
+contract to Lean's firstIndex. Of its callers, Verus proves
+`Lattice::successor` and `Grid::dense_hit`; `Grid::first_grid_hit` remains
+unproved.
 
 The native test `fixed_zone_seek_past_era_costs_no_work` checks the last
 supported hit and exhaustion with zero remaining work after a seek past the
@@ -2235,7 +2240,8 @@ floor division for years −10,000 through 10,000 and at both i32 limits.
 ## Rust checks for calendar and parsing
 
 No Lean proof covers the compiled is_leap_year, days_in_month,
-is_valid_date or date conversion. [Gregorian tests](../tests/gregorian.rs)
+is_valid_date or date conversion. [Verus](#verus-proof-of-the-calendar)
+proves their contracts. [Gregorian tests](../tests/gregorian.rs)
 check the three public functions over a full 400-year cycle and on invalid
 months. The [conformance matrix](conformance.md) lists the tests for the
 remaining helpers.
@@ -2250,8 +2256,8 @@ flag, `verus_keep_ghost`, appears in `src/` only in these ways:
 * Verus contracts, which are attributes, and `proof!` blocks. Verus checks
   that a proof block cannot affect the code around it and erases it. The
   [Verus section](#verus-proof-of-the-one-change-successor) has the details.
-  `transition.rs` is also compiled without the `iana` feature then, which
-  changes nothing in it.
+  `transition.rs`, `Grid::dense_hit` and `Grid::counted_next` are also
+  compiled without the `iana` feature then, which changes nothing in them.
 * A compiler feature for the whole crate in `lib.rs`, which the annotations
   need.
 
@@ -2398,6 +2404,79 @@ before, during or after the date-line jump. Run it with
 `cargo test --release --all-features --lib one_change -- --ignored`.
 Deliberate faults in the error condition, boundary image, quota cap,
 relevance bound and overlap branch each failed it when it was written.
+
+## Verus proof of the calendar
+
+`mise run verus` checks the calendar kernels against the
+[calendar contract](../formal/verus/gregorian_spec.rs).
+
+* `is_leap_year`, `days_in_month` and `is_valid_date` follow the Gregorian
+  rules for every `i32` year.
+* `jan` equals the floor-division formula, `days_before_month` the sum of the
+  month lengths and `civil_tick` the second of a date and time.
+* `date` returns the valid date of a day number in years 0001 through 9999.
+  Two theorems in the [proof](../formal/verus/calendar_proof.rs) show that
+  the date and day-number conversions are inverses there.
+
+Not proved: the parsers, formatting and the `Instant` wrappers.
+
+## Verus proof of period selection
+
+`mise run verus` checks these functions of
+[period.rs](../src/recurrence/period.rs) against the
+[period contract](../formal/verus/period_spec.rs). The
+[proof](../formal/verus/period_proof.rs) adds laws over that contract.
+
+* `month` returns the month that holds a day, and `month_start` the first
+  second of a month.
+* `Grid::seek` returns 0 or the number of whole strides from the grid's base
+  to the lower bound, taken to its month for a monthly or yearly rule. Every
+  earlier period ends at or before the bound, the period after the result
+  begins after it, and the result never falls as the bound rises.
+* `Grid::period` returns a period exactly when its origin is inside the era,
+  with the stated bounds, not empty and inside the era. Periods do not
+  overlap and are in the order of their indexes.
+* `Grid::dense_hit` and `Grid::counted_next` answer exactly when the stated
+  guard holds, with the least tick less the offset at or after the cursor.
+  `counted_next` gives it only when its rank is below the limit. The rank
+  never falls as the cursor rises.
+* `position_rank` turns a signed position into the index it names, or none.
+* `Field::len` counts the values of a field and `Field::take` reads one mixed
+  radix digit. `Product::at`
+  decodes a slot into its label, and `Product::label` reads the slot that
+  BYSETPOS selected. Both labels lie inside the era.
+* Over the slots of a product, decoding strictly increases, so it is
+  injective, and every combination of a selected day, hour, minute and second
+  is the decoding of a slot. It is therefore a bijection onto the selected
+  product. The items of `label` strictly increase too.
+
+No function maps a label back to its slot. The coverage lemma names the slot
+in ghost code only, and no runtime function was added for the proof.
+
+No arithmetic overflows within the preconditions. These are not proved of
+any caller:
+
+* A grid has `0 < width <= stride`, a width of at most seven days and a
+  stride of at most `7 * 86400 * u32::MAX`. A monthly or yearly grid has a
+  width of 1 or 12 that divides its base and stride, and a base from 0 to
+  119,987. A fixed grid has `-width < base < END`. `Grid::new` is meant to
+  build such a grid.
+* `seek` on a fixed grid needs `lower - base` to fit in `i64`. `period` needs
+  an index of zero or more with `index * stride <= i64::MAX - END`.
+* `dense_hit` needs `0 <= seed`, and it and `counted_next` need a positive
+  stride, `seed < END`, an offset of at most a day either way and a cursor at least a
+  day above `i64::MIN` and three days below `i64::MAX`.
+* A product has days in strictly increasing order inside the era, fields that
+  are not empty, strictly increasing and below 24, 60 and 60, and ranks that
+  are strictly increasing and below the number of slots. Its size is the
+  number of ranks, or, with none, zero or the number of slots. The
+  constructor, its multiplication for the size and `collect_positions`,
+  which sorts the ranks, are not proved.
+* `position_rank` needs a size of at most `i64::MAX`, and `at` and `label` an
+  index in range.
+
+Also not proved: `Product::contains`, `iter` and `len`, `Field::select`, and
+the callers in [query.rs](../src/recurrence/query.rs).
 
 ## Verus proof of the one-change successor
 

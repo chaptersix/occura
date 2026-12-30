@@ -7,7 +7,7 @@ use vstd::prelude::*;
 verus! {
 
 /// Year lengths add up to the year starts, from 0001-01-01 as day zero.
-pub(super) proof fn year_step(y: int)
+pub(in crate::recurrence) proof fn year_step(y: int)
     ensures
         year_start(1) == 0,
         year_start(y + 1) == year_start(y) + year_len(y),
@@ -26,7 +26,7 @@ pub(super) proof fn years_rise(a: int, b: int)
 }
 
 /// The twelve months fill the year and each begins where the last ends.
-pub(super) proof fn months(y: int)
+pub(in crate::recurrence) proof fn months(y: int)
     ensures
         month_start(y, 1) == 0,
         month_start(y, 13) == year_len(y),
