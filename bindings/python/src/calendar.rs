@@ -1,9 +1,9 @@
-use crate::batch::Batch;
+use crate::batch::{Batch, Held};
 use crate::columns::{array, string};
 use crate::error::{raise, raise_in_file};
 use occura_host::{NamedPolicy, ZoneSource};
 use pyo3::buffer::PyBuffer;
-use pyo3::exceptions::PyTypeError;
+use pyo3::exceptions::{PyIndexError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyString, PyTuple};
 use std::borrow::Cow;
@@ -88,8 +88,26 @@ pub fn open_calendar<'py>(
         line: lines(py, line)?,
         fault_line: lines(py, fault_line)?,
     };
-    let batch = Batch::new(calendar.into_batch());
+    let batch = Batch::new(Held::Calendar(Box::new(calendar)));
     Bound::new(py, PyClassInitializer::from(batch).add_subclass(columns))
+}
+
+#[pymethods]
+impl Calendar {
+    /// The name and version of every time zone that a row used, or None for a
+    /// row that did not open. A number that is not a row is an `IndexError`, or
+    /// an `OverflowError` if it does not fit in 64 bits.
+    fn zone_versions(slf: PyRef<'_, Self>, row: isize) -> PyResult<Option<Py<PyTuple>>> {
+        let py = slf.py();
+        let calendar = slf.as_super().calendar().expect("the base of a Calendar");
+        let rows = calendar.batch().len();
+        let row = usize::try_from(row).ok().filter(|&row| row < rows);
+        let row =
+            row.ok_or_else(|| PyIndexError::new_err(format!("row is not one of the {rows} rows")))?;
+        let versions = calendar.zone_versions(row);
+        let versions = versions.map(|versions| PyTuple::new(py, versions));
+        Ok(versions.transpose()?.map(Bound::unbind))
+    }
 }
 
 /// A column of line numbers, with 0 for none.

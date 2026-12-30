@@ -12,6 +12,11 @@
 
 - `Batch.row(row)` returns the `Schedule` of one row, also of a calendar file
   (#261).
+- `open_temporal_spec` and `TemporalCalendar` open a Temporal spec, and
+  `versions()` reports `temporal_spec` (#279).
+- The batch calls take `cancel`, an `occura.Cancel` (#279).
+- `status_message`, `Schedule.unmatched` and `Calendar.zone_versions` (#279).
+- `Rows` keeps loaded time zones between calls (#279).
 
 ### Host API
 

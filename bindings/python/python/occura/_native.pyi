@@ -18,6 +18,7 @@ __all__ = [
     "Best",
     "BudgetExceeded",
     "Calendar",
+    "Cancel",
     "Due",
     "Entries",
     "Exhausted",
@@ -35,11 +36,14 @@ __all__ = [
     "Rows",
     "Schedule",
     "Spans",
+    "TemporalCalendar",
     "Unsupported",
     "Unsynchronized",
     "Versions",
     "open",
     "open_calendar",
+    "open_temporal_spec",
+    "status_message",
     "versions",
 ]
 
@@ -55,8 +59,48 @@ class Versions:
     def profiles(self) -> dict[str, str]: ...
     @property
     def icalendar(self) -> str: ...
+    @property
+    def temporal_spec(self) -> str: ...
 
 def versions() -> Versions: ...
+def status_message(status: SupportsIndex, reason: SupportsIndex) -> str | None: ...
+
+_Ranges = Iterable[tuple[int, int, int]]
+
+@final
+class TemporalCalendar:
+    def __new__(
+        cls,
+        *,
+        second: _Ranges = ...,
+        minute: _Ranges = ...,
+        hour: _Ranges = ...,
+        day_of_month: _Ranges = ...,
+        month: _Ranges = ...,
+        year: _Ranges = ...,
+        day_of_week: _Ranges = ...,
+        comment: str = ...,
+    ) -> TemporalCalendar: ...
+
+def open_temporal_spec(
+    *,
+    calendars: Iterable[TemporalCalendar] = ...,
+    intervals: Iterable[tuple[int, int]] = ...,
+    cron_strings: Iterable[str] = ...,
+    exclusions: Iterable[TemporalCalendar] = ...,
+    start: _AnyInstant | None = None,
+    end: _AnyInstant | None = None,
+    zone: str | None = None,
+    policy: str | None = None,
+    length: str | None = None,
+) -> Schedule: ...
+
+@final
+class Cancel:
+    def __new__(cls) -> Cancel: ...
+    def cancel(self) -> None: ...
+    @property
+    def cancelled(self) -> bool: ...
 def open(
     format: str,
     text: str,
@@ -131,6 +175,7 @@ class Schedule:
     def end_of(self, start: SupportsIndex, *, effort: int = 100_000) -> int | None: ...
     @overload
     def end_of(self, start: datetime, *, effort: int = 100_000) -> datetime | None: ...
+    def unmatched(self, *, effort: int = 100_000) -> tuple[int, ...]: ...
     @overload
     def overlapping(
         self, start: SupportsIndex, end: SupportsIndex, max_items: int, *, effort: int = 100_000
@@ -183,6 +228,7 @@ class Rows:
         call_effort: int | None = None,
         rows: range | None = None,
         threads: int = 1,
+        cancel: Cancel | None = None,
     ) -> Answers: ...
     def earliest(
         self,
@@ -194,6 +240,7 @@ class Rows:
         call_effort: int | None = None,
         rows: range | None = None,
         threads: int = 1,
+        cancel: Cancel | None = None,
     ) -> Reduced: ...
     def least(
         self,
@@ -206,6 +253,7 @@ class Rows:
         call_effort: int | None = None,
         rows: range | None = None,
         threads: int = 1,
+        cancel: Cancel | None = None,
     ) -> Reduced: ...
     def due(
         self,
@@ -218,6 +266,7 @@ class Rows:
         call_effort: int | None = None,
         rows: range | None = None,
         threads: int = 1,
+        cancel: Cancel | None = None,
     ) -> Due: ...
     def spans(
         self,
@@ -230,6 +279,7 @@ class Rows:
         call_effort: int | None = None,
         rows: range | None = None,
         threads: int = 1,
+        cancel: Cancel | None = None,
     ) -> Entries: ...
 
 @disjoint_base
@@ -244,6 +294,7 @@ class Batch:
         call_effort: int | None = None,
         rows: range | None = None,
         threads: int = 1,
+        cancel: Cancel | None = None,
     ) -> Answers: ...
     def earliest(
         self,
@@ -255,6 +306,7 @@ class Batch:
         call_effort: int | None = None,
         rows: range | None = None,
         threads: int = 1,
+        cancel: Cancel | None = None,
     ) -> Reduced: ...
     def least(
         self,
@@ -267,6 +319,7 @@ class Batch:
         call_effort: int | None = None,
         rows: range | None = None,
         threads: int = 1,
+        cancel: Cancel | None = None,
     ) -> Reduced: ...
     def due(
         self,
@@ -279,6 +332,7 @@ class Batch:
         call_effort: int | None = None,
         rows: range | None = None,
         threads: int = 1,
+        cancel: Cancel | None = None,
     ) -> Due: ...
     def spans(
         self,
@@ -291,6 +345,7 @@ class Batch:
         call_effort: int | None = None,
         rows: range | None = None,
         threads: int = 1,
+        cancel: Cancel | None = None,
     ) -> Entries: ...
 
 @final
@@ -305,6 +360,7 @@ class Calendar(Batch):
     def line(self) -> memoryview: ...
     @property
     def fault_line(self) -> memoryview: ...
+    def zone_versions(self, row: SupportsIndex) -> tuple[tuple[str, str], ...] | None: ...
 
 @final
 class Answers:

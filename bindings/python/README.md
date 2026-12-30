@@ -217,6 +217,35 @@ that the standard library has. NumPy or Arrow arrays would make one of them a
 dependency of everyone. The Arrow C interface needs none, but consumers without
 Arrow could not read it, and it needs unsafe code here.
 
+**Cancelling.** The batch calls of `Rows` and `Batch` take `cancel`, an
+`occura.Cancel`. Once another thread calls its `cancel()`, the call ends before
+its next row and returns as at a limit, with the row to continue from in
+`resume`. This is [cooperative](../../docs/host.md#cancellation): a query that
+has started runs to its `effort`. The flag stays set, so take a new one for the
+next call. A call evaluates without the interpreter lock, so any thread can set
+it.
+
+```python
+>>> cancel = occura.Cancel()
+>>> cancel.cancel()
+>>> rows.next(1_798_761_600, cancel=cancel).resume
+0
+
+```
+
+**Messages.** `occura.status_message(status, reason)` is the text of the two
+codes of a row, or None for codes that this build does not know:
+
+```python
+>>> answers = rows.next(1_798_761_600)
+>>> occura.status_message(answers.status[2], answers.reason[2])
+'invalid: range'
+
+```
+
+**Zones.** `Rows` keeps the time zones that it has loaded, so a later call of
+the same object does not load them again. That changes no result.
+
 **Repeated rows.** Equal rows with an equal cursor are evaluated once, but only
 within the same 16,384 rows or fewer, since a call looks for signals between
 such blocks. If costly schedules repeat, pass each once.
@@ -230,6 +259,27 @@ rows in work, at most 16,384 for each thread, and fewer for `due` and `spans`
 with a `max_items` over 16. It does not end `rows.open()` or `open_calendar`. A single call
 releases the lock only if its `effort` is over the default, and it does not look
 for signals.
+
+## Temporal specs
+
+`open_temporal_spec` opens the time selection of a
+[Temporal `ScheduleSpec`](../../docs/host.md#temporal-specs) from values, without
+JSON or Protobuf. All its arguments are keywords. A `TemporalCalendar` has a
+list of `(start, end, step)` for each field, and no default is filled in. The
+result is a `Schedule`.
+
+```python
+>>> noon = occura.TemporalCalendar(
+...     second=[(0, 0, 0)], minute=[(0, 0, 0)], hour=[(12, 0, 0)],
+...     day_of_month=[(1, 31, 1)], month=[(1, 12, 1)], day_of_week=[(1, 5, 1)],
+... )
+>>> weekdays = occura.open_temporal_spec(calendars=[noon], zone="Europe/London")
+>>> weekdays.next(1_798_761_600)
+1798804800
+>>> occura.open_temporal_spec(intervals=[(3_600, 60)]).next(0)
+60
+
+```
 
 ## Calendar files
 
@@ -290,6 +340,10 @@ from opening, where `open_calendar` mostly refuses one event.
 | `method` | The METHOD of the calendar object, or None. A row with one is a message about an event |
 | `line` | The line where the row begins, from 1 |
 | `fault_line` | The line of the fault of the row, or 0 if it has none |
+
+`calendar.zone_versions(row)` is the name and version of every time zone that
+the row used, or None for a row that did not open. `calendar.row(row).unmatched()`
+gives [the changed instances that no rule contains](../../docs/host.md#calls-on-rows).
 
 The first three are tuples, and the lines are int64 arrays like the results of
 a batch call. The `Batch` of `rows.open()` has none of these columns.
