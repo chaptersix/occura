@@ -2,10 +2,12 @@
 //!
 //! `rows write MIX COUNT FILE` writes them as CSV. `rows time MIX COUNT` asks
 //! the batch API for them without DuckDB, on one thread and on all: in one
-//! call per thread and in calls of 2,048 rows, the size of a DuckDB vector.
+//! call per thread, in calls of 2,048 rows, the size of a DuckDB vector, and in
+//! those calls with the zones that each thread keeps, as the extension does.
 //! The mixes `distinct` and `calendar` are those of design/batch.rs.
-use occura_host::{After, Answers, Due, Effort, Pairs, Rows};
+use occura_host::{After, Answers, Due, Effort, Pairs, Rows, ZoneCache};
 use std::{
+    cell::RefCell,
     env,
     fmt::Write as _,
     fs,
@@ -141,7 +143,8 @@ fn main() {
     let zone: Vec<Option<&str>> = rows.iter().map(|r| r.2).collect();
     let none = vec![None; count];
     let input = Rows::new(&format, &text, &none, &zone, &none, &none).expect("one length");
-    let next = |from: usize, to: usize| {
+    thread_local!(static ZONES_KEPT: RefCell<ZoneCache> = RefCell::default());
+    let next = |from: usize, to: usize, keep: bool| {
         let n = to - from;
         let (mut status, mut reason, mut unix) = (vec![0; n], vec![0; n], vec![0; n]);
         let mut out = Answers {
@@ -149,11 +152,17 @@ fn main() {
             reason: &mut reason,
             unix: &mut unix,
         };
-        let rest = input.next(from..to, After::All(black_box(AFTER)), EFFORT, &mut out);
+        let after = After::All(black_box(AFTER));
+        let rest = ZONES_KEPT.with_borrow_mut(|zones| match keep {
+            true => input
+                .with_cache(zones)
+                .next(from..to, after, EFFORT, &mut out),
+            false => input.next(from..to, after, EFFORT, &mut out),
+        });
         assert_eq!(rest, Ok(None));
         unix.iter().sum()
     };
-    let due = |from: usize, to: usize| {
+    let due = |from: usize, to: usize, keep: bool| {
         let n = to - from;
         let (mut status, mut reason, mut more) = (vec![0; n], vec![0; n], vec![false; n]);
         let mut out = Due {
@@ -167,9 +176,13 @@ fn main() {
             unix: &mut unix,
         };
         let window = black_box(AFTER)..AFTER + DAY;
-        let (used, rest) = input
-            .due(from..to, window, 2, EFFORT, &mut out, &mut pairs)
-            .expect("the slices fit");
+        let found = ZONES_KEPT.with_borrow_mut(|zones| match keep {
+            true => input
+                .with_cache(zones)
+                .due(from..to, window, 2, EFFORT, &mut out, &mut pairs),
+            false => input.due(from..to, window, 2, EFFORT, &mut out, &mut pairs),
+        });
+        let (used, rest) = found.expect("the slices fit");
         assert_eq!(rest, None);
         unix[..used].iter().sum()
     };
@@ -181,11 +194,13 @@ fn main() {
     };
     for &call in calls {
         for threads in [1, all] {
-            for (size, name) in [(count.div_ceil(threads), "whole"), (VECTOR, "2048")] {
+            let whole = (count.div_ceil(threads), false, "whole");
+            let vectors = [(VECTOR, false, "2048"), (VECTOR, true, "2048-kept")];
+            for (size, keep, name) in [whole].into_iter().chain(vectors) {
                 for pass in 1..=3 {
                     let (seconds, sum) = match call {
-                        "next" => share(threads, count, size, next),
-                        _ => share(threads, count, size, due),
+                        "next" => share(threads, count, size, |a, b| next(a, b, keep)),
+                        _ => share(threads, count, size, |a, b| due(a, b, keep)),
                     };
                     println!("native,{mix},{call},{threads},{name},{pass},{seconds:.3},{sum}");
                 }

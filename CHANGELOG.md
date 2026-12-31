@@ -8,6 +8,12 @@
   every time zone that the plan or series used, the zone of a DTEND and those of
   overrides included (#261).
 
+### DuckDB extension
+
+- `bindings/duckdb` was the prototype in `spikes/duckdb` (#282). It adds
+  `occura_spans` and `occura_calendar`, keeps loaded zones, and takes messages
+  from the status codes. It is not published.
+
 ### Python package
 
 - `Batch.row(row)` returns the `Schedule` of one row, also of a calendar file

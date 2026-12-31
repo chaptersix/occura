@@ -72,7 +72,8 @@ impl TableFunctionCallbacks for Between {
         let zone: Option<String> = optional(&arguments, 4)?;
         let dtstart: Option<String> = optional(&arguments, 5)?;
         let policy: Option<String> = optional(&arguments, 6)?;
-        let effort = required(&arguments, 7)?;
+        let length: Option<String> = optional(&arguments, 7)?;
+        let effort = required(&arguments, 8)?;
         let schedule = Format::from_name(&format).and_then(|format| {
             let policy = policy.as_deref().map(NamedPolicy::from_name).transpose()?;
             open(
@@ -81,7 +82,7 @@ impl TableFunctionCallbacks for Between {
                 dtstart.as_deref(),
                 zone.as_deref(),
                 policy,
-                None,
+                length.as_deref(),
             )
         });
         Ok(Bound {

@@ -6,34 +6,38 @@ use duckdb_neo::{
     connection::Context,
     data_chunk::VectorCollection,
     enums::FunctionProperty,
+    error::Error,
     extension::Extension,
-    scalar::{ScalarCallbacks, ScalarFunctionBuilder},
+    scalar::{ScalarCallbacks, ScalarFunctionBuilder, ScalarInitCallbacks},
     signature::{FunctionDocumentationBuilder, FunctionParameter, SignatureBuilder},
     types::TimestampTzValue,
     vector::{RowWriter, Unknown, Vector},
 };
-use occura_host::{After, Answers, Effort, Status};
+use occura_host::{After, Answers, Effort, Status, ZoneCache};
 
-struct Next {
-    /// Answer every row with its own cursor instead of asking Occura. This
-    /// leaves the cost of DuckDB and of moving the columns.
-    control: bool,
+struct Next;
+
+/// Each worker keeps the zones that it has loaded, for all its chunks.
+impl ScalarInitCallbacks for Next {
+    fn init(&self, _: &Context, _: Option<&()>) -> Result<ZoneCache> {
+        Ok(ZoneCache::new())
+    }
 }
 
 impl ScalarCallbacks for Next {
     type BindData = ();
-    type InitData = ();
+    type InitData = ZoneCache;
 
     fn exec(
         &self,
         _: &Context,
         _: Option<&()>,
-        _: Option<&mut ()>,
+        zones: Option<&mut ZoneCache>,
         input: &mut VectorCollection,
         output: Vector<'_, Unknown>,
     ) -> Result<()> {
         let after = input.get_vector_at::<TimestampTzValue>(2)?.reader()?;
-        let effort = input.get_vector_at::<u32>(6)?.reader()?;
+        let effort = input.get_vector_at::<u32>(7)?.reader()?;
         let present = |i| matches!((after.get(i), effort.get(i)), (Ok(Some(_)), Ok(Some(_))));
         let columns = Columns::read(input, 3, present)?;
         let n = columns.row.len();
@@ -44,9 +48,11 @@ impl ScalarCallbacks for Next {
         }
 
         let (mut status, mut reason, mut unix) = (vec![0; n], vec![0; n], vec![0; n]);
+        let zones = zones.ok_or_else(|| Error::internal("occura_next: no state"))?;
         let rows = columns.rows();
+        let rows = rows.with_cache(zones);
         let mut from = 0;
-        while from < n && !self.control {
+        while from < n {
             let to = columns::run(from, n, |i| limit[i]);
             let mut out = Answers {
                 status: &mut status[from..to],
@@ -61,10 +67,6 @@ impl ScalarCallbacks for Next {
             assert_eq!(rest, Ok(None), "the slices fit and the call has no limit");
             from = to;
         }
-        if self.control {
-            unix.copy_from_slice(&cursor);
-        }
-
         let mut output = output.cast::<NextRow>()?;
         output.set_size(input.row_count()?)?;
         let mut out = output.row_writer()?;
@@ -81,13 +83,8 @@ impl ScalarCallbacks for Next {
             }
             out.status.set(row, columns::status(status[i]))?;
             out.reason.set(row, &reason[i])?;
-            match reason[i] {
-                0 => out.message.set_null(row)?,
-                _ => {
-                    let text = columns.message(i, |h| h.next(cursor[i], limit[i]));
-                    out.message.set_option(row, text.as_deref())?;
-                }
-            }
+            let text = columns::message(status[i], reason[i]);
+            out.message.set_option(row, text.as_deref())?;
             out.set_valid(row)?;
         }
         for skipped in done..out.len() {
@@ -98,24 +95,22 @@ impl ScalarCallbacks for Next {
 }
 
 pub fn register(extension: &Extension) -> Result<()> {
-    for (name, control) in [("occura_next", false), ("occura_next_control", true)] {
-        let signature = SignatureBuilder::new()
-            .param(FunctionParameter::new::<String>("format"))
-            .param(FunctionParameter::new::<String>("schedule"))
-            .param(FunctionParameter::new::<TimestampTzValue>("after"));
-        let docs = FunctionDocumentationBuilder::new()
-            .description("The first occurrence strictly after an instant, with a status.")
-            .add_example(
-                "",
-                "occura_next('cron-kubernetes', '0 9 * * 1-5', now(), zone := 'Europe/London')",
-            )
-            .add_category("occura");
-        let signature = columns::options(signature)
-            .return_type(NextRow::logical_type(extension)?)
-            .documentation(docs);
-        ScalarFunctionBuilder::new(name, signature, Next { control })
-            .set_property(FunctionProperty::HasSpecialNullHandling(true))
-            .register(extension)?;
-    }
-    Ok(())
+    let signature = SignatureBuilder::new()
+        .param(FunctionParameter::new::<String>("format"))
+        .param(FunctionParameter::new::<String>("schedule"))
+        .param(FunctionParameter::new::<TimestampTzValue>("after"));
+    let docs = FunctionDocumentationBuilder::new()
+        .description("The first occurrence strictly after an instant, with a status.")
+        .add_example(
+            "",
+            "occura_next('cron-kubernetes', '0 9 * * 1-5', now(), zone := 'Europe/London')",
+        )
+        .add_category("occura");
+    let signature = columns::options(signature)
+        .return_type(NextRow::logical_type(extension)?)
+        .documentation(docs);
+    ScalarFunctionBuilder::new("occura_next", signature, Next)
+        .with_init()
+        .set_property(FunctionProperty::HasSpecialNullHandling(true))
+        .register(extension)
 }
