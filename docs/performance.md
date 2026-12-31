@@ -93,6 +93,28 @@ engine pays for the extra check and then scans. Spring daily median
 rose from 410 to 501 ns in these runs, still below the 831 ns baseline.
 Subdaily transition windows and counted rules can still be expensive.
 
+## Offsets of the zone in sub-daily scans
+
+A sub-daily scan in an IANA zone is bounded by the least and greatest offsets
+of that zone, not by a day on either side (#303). For New York these are five
+and four hours west. Medians in µs and allocations per call, on one Linux VM,
+for minutely rules from March 1, 2024:
+
+| Call | Before | After | Allocations |
+|---|---:|---:|---:|
+| `BYHOUR=2`, one item from March 9 | 24.9 | 24.9 | 62 → 62 |
+| `BYHOUR=9;BYMINUTE=0`, the week of March 10 | 91.1 | 81.0 | 10 → 9 |
+| `BYHOUR=9;COUNT=100000`, one item from March 9 | 174 | 176 | 544 → 544 |
+| `BYHOUR=9;BYMINUTE=0;COUNT=1000`, the week of March 10 | 145 | 134 | 16 → 15 |
+| `next` after 2050 of `BYDAY=SU` (`next_ny_minutely_byday_far`) | 665 | 446 | 1,440 → 60 |
+
+A call saves where its window ends more than two days after it starts, or
+runs long past it in search of a next item: the scan now stops 28 hours of
+periods earlier. One that ends near its start already used the offsets in
+force there, and costs what it did. So does the history that a counted rule
+with `BYxxx` parts reads from DTSTART. The first scan of a loaded zone reads
+its transitions once.
+
 ## Counted daily weekday rules
 
 [Timings](../design/results/weekday-time.csv) and

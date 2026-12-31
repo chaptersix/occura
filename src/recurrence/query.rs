@@ -434,6 +434,21 @@ impl Plan {
         }
         Ok(())
     }
+    /// The offset bounds of a scan of `grid`. Rules with many periods in a
+    /// day gain by the offsets that the zone has. Others keep the bounds that
+    /// need no search.
+    pub(super) fn offset_bounds(
+        &self,
+        #[cfg_attr(not(feature = "iana"), allow(unused_variables))] grid: &Grid,
+    ) -> (i64, i64) {
+        self.zone.as_ref().map_or((0, 0), |zone| {
+            #[cfg(feature = "iana")]
+            if grid.sub_daily() {
+                return zone.envelope();
+            }
+            (zone.min, zone.max)
+        })
+    }
     /// What the ends of the occurrences depend on.
     pub(super) fn ends(&self) -> Ends<'_> {
         Ends {
@@ -701,8 +716,8 @@ impl<'a, N: Nearby> Scan<'a, N> {
         cap: usize,
         near: N,
     ) -> Self {
-        let (min, max) = plan.zone.as_ref().map_or((0, 0), |z| (z.min, z.max));
         let grid = Grid::new(rule, seed);
+        let (min, max) = plan.offset_bounds(&grid);
         let plain = rule.plain() && grid.fixed();
         let skippable = rule.count.is_some() && total(plan, seed);
         let candidates = Candidates::of(rule, seed, plain, skippable);

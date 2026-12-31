@@ -351,7 +351,7 @@ fn the_width_of_a_table_counts_supported_instants() {
 }
 #[cfg(feature = "iana")]
 #[test]
-fn the_width_of_a_bundled_zone_covers_every_change() {
+fn the_offsets_of_a_bundled_zone_cover_every_change() {
     use super::super::IanaZone;
     let width = |name| IanaZone::load(name).unwrap().as_zone().offset_width();
     assert_eq!(width("America/New_York"), HOUR);
@@ -370,6 +370,8 @@ fn the_width_of_a_bundled_zone_covers_every_change() {
             let offset = zone.reading(t).unwrap() - t;
             (min, max) = (min.min(offset), max.max(offset));
         }
+        // The scans are bounded by these, and the width follows from them.
+        assert_eq!(zone.envelope(), (min, max), "{name}");
         assert_eq!(zone.offset_width(), max - min, "{name}");
         n += 1;
     }

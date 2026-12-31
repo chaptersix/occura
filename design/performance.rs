@@ -278,6 +278,55 @@ fn main() {
         bench(name, call);
     }
 
+    // Filtered and counted minutely rules around the spring change of 2024.
+    // Their scans are bounded by the offsets of the zone.
+    for (name, start, rule, from, to, hits) in [
+        (
+            "ny_minutely_hour_next_spring",
+            "20240301T020000",
+            "FREQ=MINUTELY;BYHOUR=2",
+            "20240309T080000Z",
+            "20240312T000000Z",
+            1,
+        ),
+        (
+            "ny_minutely_hour_week_spring",
+            "20240301T090000",
+            "FREQ=MINUTELY;BYHOUR=9;BYMINUTE=0",
+            "20240307T000000Z",
+            "20240314T000000Z",
+            7,
+        ),
+        (
+            "ny_minutely_counted_next_spring",
+            "20240301T090000",
+            "FREQ=MINUTELY;BYHOUR=9;COUNT=100000",
+            "20240309T150000Z",
+            "20240312T000000Z",
+            1,
+        ),
+        (
+            "ny_minutely_counted_week_spring",
+            "20240301T090000",
+            "FREQ=MINUTELY;BYHOUR=9;BYMINUTE=0;COUNT=1000",
+            "20240307T000000Z",
+            "20240314T000000Z",
+            7,
+        ),
+    ] {
+        let source = format!("DTSTART;TZID=America/New_York:{start}\nRRULE:{rule}");
+        let schedule = Schedule::parse(&source).unwrap();
+        let plan = schedule.compile_in(zone.as_zone(), PRE_TRANSITION).unwrap();
+        let window = tick(from)..tick(to);
+        let limits = Limits {
+            work: 100_000,
+            items: if hits == 1 { 1 } else { 16 },
+        };
+        let call = || black_box(&plan).between(window.clone(), limits).unwrap();
+        assert_eq!(call().items.len(), hits, "{name}");
+        bench(name, call);
+    }
+
     let monthly = Schedule::parse(
         "DTSTART:19900131T090000Z\nRRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1",
     )

@@ -245,9 +245,11 @@ distinct error paths.
   The restart is the last period that no
   earlier label can outrun: a period with local start S is safe for a last
   item L if S is at most L + 1 + the least zone offset. Labels from S on are
-  resolved again and filtered by L. An IANA zone uses an offset bound of one
-  day, so it repeats about one day, and at most 90 minutes more when periods
-  are shorter than that.
+  resolved again and filtered by L. For a sub-daily rule in an IANA zone the
+  least offset is the least one of the zone. It repeats at most a 32nd of the
+  distance between the least and greatest offsets more than it needs, or one
+  period if that is longer. Other rules use a bound of one day there, so they
+  repeat about one day.
   The cursor holds no rank of the last item, because a later label can have
   an earlier instant and labels can merge, split or vanish at a DST change.
   Uncounted rules, schedules without a rule, ranked UTC rules and
@@ -256,15 +258,16 @@ distinct error paths.
   DTSTART for every page, even with a cursor. Cron plans and `RecurrenceSet`
   have only the instant form.
 * Uncounted rules seek to the window using conservative offset bounds.
-  For an IANA zone these are a day on either side. A sub-daily rule in local
+  For an IANA zone these are a day on either side, and for a sub-daily rule
+  the least and greatest offsets that the zone has. A sub-daily rule in local
   labels uses the offsets in force around the start of the window instead,
-  for its seek and for its end. It still uses the day on either side in three
+  for its seek and for its end. It still uses the bounds of the zone in three
   cases: the zone changes twice within about a week there, the window starts in
   the first four or the last five days of the supported range, or, for the end
   alone, the cutoff is more than two days after the start of the window. The
   [conditions](verification.md#offsets-near-a-window) hold for
   counted rules too, where they can skip a prefix. A cursor of such a rule
-  still names a restart by the day on either side, but the next page does not
+  names a restart by the least offset of the zone, but the next page does not
   search the periods from there to its own start.
   Unfiltered fixed-step UTC rules through weekly compute rank directly.
   Counted daily rules filtered only by weekday skip complete cycles.

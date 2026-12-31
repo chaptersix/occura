@@ -24,7 +24,7 @@ use alloc::boxed::Box as Shared;
 #[cfg(target_has_atomic = "ptr")]
 use alloc::sync::Arc as Shared;
 #[cfg(feature = "iana")]
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicI32, Ordering};
 
 /// Seconds to subtract from a tick before asking jiff about it, and to add
 /// to every tick in the answer. It is zero or one Gregorian cycle.
@@ -297,11 +297,22 @@ impl Zone {
     pub(super) fn offset_width(&self) -> i64 {
         match &self.source {
             #[cfg(feature = "iana")]
-            Source::Iana(zone) => zone.width.get(|| {
-                let (min, max) = zone.offset_range();
+            Source::Iana(_) => {
+                let (min, max) = self.envelope();
                 max - min
-            }),
+            }
             Source::Table(table) => table.width,
+        }
+    }
+    /// The least and greatest offsets of the zone, so that the instants of a
+    /// label `x` lie in `x - max..=x - min`. A table gives them with its
+    /// initial offset. A bundled zone is read for them when first asked, while
+    /// its `min` and `max` are bounds that need no search.
+    #[cfg(feature = "iana")]
+    pub(super) fn envelope(&self) -> (i64, i64) {
+        match &self.source {
+            Source::Iana(zone) => zone.range.get(|| zone.offset_range()),
+            Source::Table(_) => (self.min, self.max),
         }
     }
     /// The local reading at an instant, which can leave the civil range.
@@ -586,40 +597,49 @@ pub(super) fn relevant_mapped(
 pub struct IanaZone {
     name: &'static str,
     zone: jiff::tz::TimeZone,
-    width: Width,
+    range: OffsetRange,
 }
 
-/// The distance between the offsets of a zone, once it has been asked for. To
-/// find it takes longer than to load the zone.
+/// The least and greatest offsets of a zone, once they have been asked for. To
+/// find them takes longer than to load the zone.
 #[cfg(feature = "iana")]
 #[derive(Debug)]
-struct Width(AtomicU32);
+struct OffsetRange(AtomicI32, AtomicI32);
 
 #[cfg(feature = "iana")]
-impl Width {
-    const UNKNOWN: u32 = u32::MAX;
+impl OffsetRange {
+    /// No offset is this far from UTC.
+    const UNKNOWN: i32 = i32::MIN;
     const fn new() -> Self {
-        Self(AtomicU32::new(Self::UNKNOWN))
+        Self(AtomicI32::new(Self::UNKNOWN), AtomicI32::new(Self::UNKNOWN))
     }
-    /// Every thread that computes it finds the same number, so no order between
-    /// them matters.
-    fn get(&self, compute: impl FnOnce() -> i64) -> i64 {
-        let known = self.0.load(Ordering::Relaxed);
-        if known != Self::UNKNOWN {
-            return i64::from(known);
+    /// Every thread that computes a bound finds the same number, so no order
+    /// between the two or between threads matters.
+    fn get(&self, compute: impl FnOnce() -> (i64, i64)) -> (i64, i64) {
+        let (min, max) = self.load();
+        if min != Self::UNKNOWN && max != Self::UNKNOWN {
+            return (min.into(), max.into());
         }
-        let width = compute();
-        if let Ok(known) = u32::try_from(width) {
-            self.0.store(known, Ordering::Relaxed);
+        let (min, max) = compute();
+        if let (Ok(low), Ok(high)) = (i32::try_from(min), i32::try_from(max)) {
+            self.0.store(low, Ordering::Relaxed);
+            self.1.store(high, Ordering::Relaxed);
         }
-        width
+        (min, max)
+    }
+    fn load(&self) -> (i32, i32) {
+        (
+            self.0.load(Ordering::Relaxed),
+            self.1.load(Ordering::Relaxed),
+        )
     }
 }
 
 #[cfg(feature = "iana")]
-impl Clone for Width {
+impl Clone for OffsetRange {
     fn clone(&self) -> Self {
-        Self(AtomicU32::new(self.0.load(Ordering::Relaxed)))
+        let (min, max) = self.load();
+        Self(AtomicI32::new(min), AtomicI32::new(max))
     }
 }
 
@@ -634,7 +654,7 @@ impl IanaZone {
         Ok(Self {
             name: canonical,
             zone,
-            width: Width::new(),
+            range: OffsetRange::new(),
         })
     }
     /// A snapshot for compilation. It shares the loaded data, so repeated
@@ -745,7 +765,7 @@ impl IanaZone {
         Self {
             name: "Test",
             zone: jiff::tz::TimeZone::tzif("Test", &data).unwrap(),
-            width: Width::new(),
+            range: OffsetRange::new(),
         }
     }
 }
@@ -793,7 +813,7 @@ mod last_transition {
                 let zone = IanaZone {
                     name: "Test",
                     zone: jiff::tz::TimeZone::tzif("Test", &data).unwrap(),
-                    width: Width::new(),
+                    range: OffsetRange::new(),
                 };
                 let at = Instant::from_unix(at).unwrap().0;
                 let (old, new) = (i64::from(old), i64::from(new));
@@ -867,5 +887,22 @@ pub struct IanaZones;
 impl Zones for IanaZones {
     fn zone(&self, name: &str) -> Result<Zone, Error> {
         IanaZone::load(name).map(|zone| zone.as_zone())
+    }
+}
+
+#[cfg(all(test, feature = "iana"))]
+mod offset_range_cache {
+    use super::*;
+
+    #[test]
+    fn the_offsets_are_searched_until_both_are_known() {
+        let range = OffsetRange::new();
+        assert_eq!(range.get(|| (-18000, -14400)), (-18000, -14400));
+        assert_eq!(range.clone().get(|| unreachable!()), (-18000, -14400));
+        // Another thread has stored one bound and not yet the other.
+        for (min, max) in [(5, OffsetRange::UNKNOWN), (OffsetRange::UNKNOWN, 5)] {
+            let half = OffsetRange(AtomicI32::new(min), AtomicI32::new(max));
+            assert_eq!(half.get(|| (5, 6)), (5, 6));
+        }
     }
 }
