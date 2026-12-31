@@ -40,7 +40,7 @@ pub(in crate::recurrence) proof fn months(y: int)
 }
 
 /// A valid date lies inside its year.
-pub(super) proof fn within(y: int, m: int, d: int)
+pub(in crate::recurrence) proof fn within(y: int, m: int, d: int)
     requires valid(y, m, d),
     ensures year_start(y) <= ordinal(y, m, d) < year_start(y + 1),
 {

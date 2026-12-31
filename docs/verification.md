@@ -13,7 +13,8 @@ The checks have separate jobs. [Lean](#core-model-checks) proves laws of
 mathematical models of the algorithms. Verus proves stated contracts of
 selected Rust functions: the [calendar
 conversions](#verus-proof-of-the-calendar), [period
-selection](#verus-proof-of-period-selection), the [one-change
+selection](#verus-proof-of-period-selection), [date
+selection](#verus-proof-of-date-selection), the [one-change
 successor](#verus-proof-of-the-one-change-successor) with its helpers,
 [DST resolution and table
 lookup](#verus-proof-of-dst-resolution-and-table-lookup), and the [lower
@@ -76,8 +77,9 @@ the first date belongs to week 53 of 2000 and the second to week 52 of
 week numbers for all dates in years 1–28 and all seven week starts with
 a Monday or matching anchor. It also checks a matching negative week
 with explicit weekday or month day. Run `cargo test --locked --lib
-numbered_week_selection_over_representatives`. General Rust predicate
-equivalence across years and selector lists remains open.
+numbered_week_selection_over_representatives`. [Verus](#verus-proof-of-date-selection)
+proves the Rust predicate against its contract for any selector lists on
+every date of years 0001 through 9999.
 
 [Candidates](../formal/Candidates.lean) defines periods for all seven
 frequencies from a valid local seed, positive interval and validated
@@ -109,12 +111,9 @@ checked against ten anchors. The model walks its own calendar.
 cargo test --locked --profile sweep --lib date_selection_matches_model_over_gregorian_cycle -- --ignored
 ```
 
-This retires the obligation to tie the control flow and integer
-conversions of `selects` to the lookup model for these lists. It is a
-finite comparison, not a proof. Other selector lists, the sorted
-construction of lists from text and dates after year 400, which rest on
-the calendar repeating, remain open. The transcription is matched to Lean
-by hand.
+The sweep is a finite comparison. [Verus](#verus-proof-of-date-selection)
+proves the compiled function against its own contract for every list. The
+transcription and that contract are each matched to Lean by hand.
 
 For rules without BY selectors, [Ranked.plain_date_selection](../formal/Ranked.lean)
 reduces the date predicate to four cases. SECONDLY through DAILY accept
@@ -125,7 +124,8 @@ within the month, and YEARLY the same month and day.
 `DateSelection.test` on supported day indices to equality of the ordered
 day lists. `scan_expansion` carries this equality through the clock product
 and any finite prefix of periods, preserving all other rule fields.
-Agreement of the Rust predicate with the lookup model is a premise.
+Agreement of the Rust predicate with the lookup model is a premise, which
+the [Verus contract](#verus-proof-of-date-selection) states for Rust.
 
 ```sh
 cargo test --locked --manifest-path design/Cargo.toml --test reference monthly_intersection_over_gregorian_cycle
@@ -267,8 +267,8 @@ cargo test --locked --lib date_probe_equivalence
 
 The native test compares six parsed rules with reduced lists on every date
 in years 1–28, keeping one nonmatching entry when a nonempty list misses
-every probe. That the compiled `RRule::selects` depends on arbitrary
-lists only through these probes is not proved.
+every probe. The [Verus contract](#verus-proof-of-date-selection) of
+`RRule::selects` reads the lists only through membership and emptiness.
 
 [Denotation](../formal/Denotation.lean) starts with complete periods of
 ordered, distinct local ticks after the other BY selectors. Positions
@@ -2496,6 +2496,31 @@ any caller:
 
 Also not proved: `Product::contains`, `iter` and `len`, `Field::select`, and
 the callers in [query.rs](../src/recurrence/query.rs).
+
+## Verus proof of date selection
+
+`mise run verus` checks `RRule::selects` and the functions it uses in
+[rule.rs](../src/recurrence/rule.rs), `week_numbers`, `week_start`,
+`first_week` and `sorted_contains`, against the
+[date selection contract](../formal/verus/selects_spec.rs).
+
+* `selects` accepts a date exactly when every BY date part admits it, with
+  what a rule without BYDAY inherits from DTSTART, as
+  `DateSelection.test` states. This holds for selector lists of any length
+  and every date of years 0001 through 9999.
+* `week_numbers` returns the two signed numbers of the week in the year
+  that holds its fourth day. They lie in 1 through 53 and -53 through -1.
+* `sorted_contains` answers only for an item of the list, and for every
+  item of a sorted one.
+
+This retires the obligations to tie the control flow, integer conversions
+and lookups of `selects` to the lookup model. It assumes what the parser
+gives, which no proof covers: a week start from 0 to 6, and sorted
+BYYEARDAY and BYDAY lists. The date must be valid and carry its day
+number, which the [calendar proof](#verus-proof-of-the-calendar) gives for
+`date`. Callers of `selects` are not verified, so Verus does not check
+these conditions at run time. The contract is matched to
+`DateSelection.lean` by hand.
 
 ## Verus proof of the one-change successor
 

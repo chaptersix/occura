@@ -4,7 +4,20 @@ use super::{
 };
 use crate::days_in_month;
 use alloc::{string::String, vec::Vec};
+#[cfg(verus_keep_ghost)]
+#[allow(unused_imports)]
+use vstd::prelude::*;
+// Ghost code for Verus, as in `calendar.rs`.
+#[cfg(verus_keep_ghost)]
+use crate::gregorian_spec as spec;
+#[cfg(verus_keep_ghost)]
+#[path = "../../formal/verus/selects_proof.rs"]
+mod proof;
+#[cfg(verus_keep_ghost)]
+#[path = "../../formal/verus/selects_spec.rs"]
+mod selects_spec;
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Freq {
     Secondly,
@@ -40,6 +53,7 @@ type Selector<T> = alloc::boxed::Box<[T]>;
 /// A validated RECUR value. Anchor compatibility is checked by Schedule.
 ///
 /// Equality and hashing use the validated parts, not the source text.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone)]
 pub struct RRule {
     pub(super) original: String,
@@ -294,15 +308,25 @@ impl RRule {
     }
 
     // Period alignment is handled before applying any date selectors.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        requires
+            self.searchable(),
+            selects_spec::civil(b),
+            0 <= a.day,
+        ensures r == selects_spec::selected(*self, a, b),
+    ))]
     pub(super) fn selects(&self, a: Date, b: Date) -> bool {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            proof::day_of_year(b.y as int, b.m as int, b.d as int);
+        }
         if !self.months.is_empty() && !self.months.contains(&(b.m as i8)) {
             return false;
         }
         if !self.year_days.is_empty() {
             let forward = (b.day - jan(b.y) + 1) as i16;
             let back = (b.day - jan(b.y + 1)) as i16;
-            if self.year_days.binary_search(&forward).is_err()
-                && self.year_days.binary_search(&back).is_err()
+            if !sorted_contains(&self.year_days, forward) && !sorted_contains(&self.year_days, back)
             {
                 return false;
             }
@@ -313,14 +337,17 @@ impl RRule {
                 return false;
             }
         }
-        let len = days_in_month(b.y, b.m).unwrap() as i8;
+        let len = match days_in_month(b.y, b.m) {
+            Ok(n) => n as i8,
+            Err(_) => panic!("invalid calendar month"),
+        };
         let d = b.d as i8;
         if !self.days.is_empty() && !self.days.contains(&d) && !self.days.contains(&(d - len - 1)) {
             return false;
         }
         if self.weekdays.is_empty() {
-            if self.freq == Weekly
-                || (self.freq == Yearly
+            if matches!(self.freq, Weekly)
+                || (matches!(self.freq, Yearly)
                     && !self.weeks.is_empty()
                     && self.days.is_empty()
                     && self.year_days.is_empty())
@@ -333,19 +360,19 @@ impl RRule {
                 && self.weeks.is_empty()
             {
                 return a.d == b.d
-                    && (self.freq == Monthly || !self.months.is_empty() || a.m == b.m);
+                    && (matches!(self.freq, Monthly) || !self.months.is_empty() || a.m == b.m);
             }
             return true;
         }
-        let (left, right) = if self.freq == Yearly && self.months.is_empty() {
+        let (left, right) = if matches!(self.freq, Yearly) && self.months.is_empty() {
             (b.day - jan(b.y), jan(b.y + 1) - 1 - b.day)
         } else {
             (i64::from(d - 1), i64::from(len - d))
         };
         let w = (b.day % 7) as i8;
-        [0, (left / 7 + 1) as i8, -((right / 7 + 1) as i8)]
-            .iter()
-            .any(|&n| self.weekdays.binary_search(&(n, w)).is_ok())
+        sorted_contains(&self.weekdays, (0, w))
+            || sorted_contains(&self.weekdays, ((left / 7 + 1) as i8, w))
+            || sorted_contains(&self.weekdays, (-((right / 7 + 1) as i8), w))
     }
     /// Whether one reading passes every BY part, for a rule whose BY parts
     /// only filter. BYSETPOS is not considered.
@@ -414,16 +441,111 @@ impl RRule {
     }
 }
 
+// Verus reads the order and its proofs from `selects_spec.rs`.
+#[cfg(verus_keep_ghost)]
+use selects_spec::Ordered;
+#[cfg(not(verus_keep_ghost))]
+trait Ordered {}
+#[cfg(not(verus_keep_ghost))]
+impl<T> Ordered for T {}
+
+/// The items of the sorted selector lists, in the order of their `Ord`.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+trait Key: Ordered + Sized {
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == Self::lt(self, other)))]
+    fn before(self, other: Self) -> bool;
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl Key for i16 {
+    fn before(self, other: i16) -> bool {
+        self < other
+    }
+}
+/// A weekday with its ordinal, ordered by ordinal and then by day.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl Key for (i8, i8) {
+    fn before(self, other: (i8, i8)) -> bool {
+        self.0 < other.0 || (self.0 == other.0 && self.1 < other.1)
+    }
+}
+
+/// Membership in a list that the parser has sorted.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    ensures
+        r ==> list@.contains(key),
+        T::sorted(list@) ==> r == list@.contains(key),
+))]
+fn sorted_contains<T: Key + Copy>(list: &[T], key: T) -> bool {
+    let (mut lo, mut hi) = (0, list.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            lo <= hi <= list.len(),
+            T::sorted(list@) ==> forall|i: int| 0 <= i < list.len() && #[trigger] list@[i] == key
+                ==> lo <= i < hi,
+        decreases hi - lo,
+    ))]
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let item = list[mid];
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            T::ordered(list@, mid as int, key);
+        }
+        if item.before(key) {
+            lo = mid + 1;
+        } else if key.before(item) {
+            hi = mid;
+        } else {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires
+        0 <= wkst < 7,
+        -400 <= day <= spec::year_start(10002),
+    ensures r == selects_spec::week_start(wkst as int, day as int),
+))]
 fn week_start(wkst: i8, day: i64) -> i64 {
-    day - (day - wkst as i64).rem_euclid(7)
+    let past = (day - wkst as i64) % 7;
+    day - if past < 0 { past + 7 } else { past }
 }
 
 // The week containing January 4 is the first week of its week-year.
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires
+        0 <= wkst < 7,
+        0 <= year <= 10001,
+    ensures r == selects_spec::first_week(wkst as int, year as int),
+))]
 fn first_week(wkst: i8, year: i32) -> i64 {
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        proof::year_bounds(year as int);
+    }
     week_start(wkst, jan(year) + 3)
 }
 
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover, verifier::rlimit(100))]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires
+        0 <= wkst < 7,
+        1 <= civil_year <= 9999,
+        spec::year_start(civil_year as int) <= day < spec::year_start(civil_year + 1),
+    ensures
+        r.0 == selects_spec::week_forward(wkst as int, civil_year as int, day as int),
+        r.1 == selects_spec::week_back(wkst as int, civil_year as int, day as int),
+        1 <= r.0 <= 53,
+        -53 <= r.1 <= -1,
+))]
 fn week_numbers(wkst: i8, civil_year: i32, day: i64) -> (i8, i8) {
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        proof::around(civil_year as int);
+    }
     let week = week_start(wkst, day);
     let year = if week < first_week(wkst, civil_year) {
         civil_year - 1
@@ -432,6 +554,10 @@ fn week_numbers(wkst: i8, civil_year: i32, day: i64) -> (i8, i8) {
     } else {
         civil_year
     };
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        proof::year_step(year as int);
+    }
     let forward = ((week - first_week(wkst, year)) / 7 + 1) as i8;
     let back = ((week - first_week(wkst, year + 1)) / 7) as i8;
     (forward, back)
@@ -481,6 +607,7 @@ fn clock(s: &str, max: u8, date: bool) -> Result<u8, Error> {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Until {
     Utc(Instant),
