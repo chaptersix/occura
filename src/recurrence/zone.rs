@@ -105,7 +105,9 @@ pub struct Transition {
 
 /// An immutable zone snapshot that owns its data. For a caller-supplied
 /// table, the caller asserts that all changes in the evaluation domain are
-/// supplied, including future changes.
+/// supplied, including future changes. Nothing can check this: the table states
+/// no range that it covers, so a missing change gives no error and can give
+/// wrong instants.
 ///
 /// Every plan compiled in a zone keeps the snapshot. Clones share its data
 /// and do not allocate. Only on a target without atomic pointers does the
