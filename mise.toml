@@ -55,8 +55,8 @@ description = "Formatting, lints, the crate's tests and packaging"
 run = [{ task = "fmt" }, { task = "clippy" }, { task = "test" }, { task = "package" }]
 
 [tasks.bindings]
-description = "The host API, the WebAssembly module and the demo page"
-run = [{ task = "host" }, { task = "wasm" }, { task = "wasm-demo" }]
+description = "The host API, the WebAssembly module, the demo page and the Go package"
+run = [{ task = "host" }, { task = "wasm" }, { task = "wasm-demo" }, { task = "go" }]
 
 [tasks.short]
 description = "Checks too short for a CI job each"
@@ -161,6 +161,33 @@ run = [
   "rustup target add wasm32-unknown-unknown",
   { tasks = ["wasm-build", "wasm-calendar-build", "wasm-temporal-build"] },
   "node --test bindings/wasm/js/test.mjs bindings/wasm/js/calendar.mjs bindings/wasm/js/temporal.mjs",
+]
+
+# The module of bindings/go: calendar files and Temporal specs. It is built in a
+# target directory of its own, as the others are.
+[tasks.go-wasm-build]
+description = "Build the module of the Go package in bindings/wasm/target/go"
+env = { CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix={{ config_root }}/=\u001f--remap-path-prefix={{ get_env(name='CARGO_HOME', default=env.HOME ~ '/.cargo') }}/=" }
+run = [
+  "rustup target add wasm32-unknown-unknown",
+  "cargo build --manifest-path bindings/wasm/Cargo.toml --locked --lib --release --target wasm32-unknown-unknown --features calendar,temporal --target-dir bindings/wasm/target/go",
+]
+
+[tasks.go-wasm]
+description = "Replace the committed module of the Go package with a build of the sources"
+run = [
+  { task = "go-wasm-build" },
+  "cp bindings/wasm/target/go/wasm32-unknown-unknown/release/occura_wasm.wasm bindings/go/occura.wasm",
+]
+
+[tasks.go]
+description = "The Go package: on a build of the sources and on the committed module"
+tools = { go = "1.27.5" }
+env = { CGO_ENABLED = "0" }
+run = [
+  { task = "go-wasm-build" },
+  "test -z \"$(gofmt -l bindings/go)\"",
+  "cd bindings/go && go vet ./... && OCCURA_WASM={{ config_root }}/bindings/wasm/target/go/wasm32-unknown-unknown/release/occura_wasm.wasm go test -count=1 ./... && go test -count=1 ./...",
 ]
 
 # target/demo is the whole site. Any static file server can serve it.

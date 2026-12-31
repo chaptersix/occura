@@ -1,7 +1,7 @@
 # Occura development
 
 Use Rust for implementation, prototypes, tests and tooling. Bindings may use
-their host language (`bindings/python`, `bindings/wasm`); recurrence logic stays
+their host language (`bindings/go`, `bindings/python`, `bindings/wasm`); recurrence logic stays
 in Rust. Other languages are permitted only for external-library comparisons.
 
 Run `mise run check` before every commit and `mise run verify` for everything CI

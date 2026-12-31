@@ -365,8 +365,9 @@ Occura. Discard an instance that has trapped.
 
 ## Go and Java
 
-A Go program can load the file with [wazero](https://wazero.io), which needs
-no cgo. This was run with wazero 1.12.0 and Go
+Go has [a package](../bindings/go/README.md) over the module. A program that
+calls the exports itself can load the file with [wazero](https://wazero.io),
+which needs no cgo. This was run with wazero 1.12.0 and Go
 1.27.5:
 
 ```go

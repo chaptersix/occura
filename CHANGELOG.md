@@ -8,6 +8,10 @@
   every time zone that the plan or series used, the zone of a DTEND and those of
   overrides included (#261).
 
+### Go package
+
+- `bindings/go` is a Go package over the WebAssembly module, without cgo (#278).
+
 ### Python package
 
 - `Batch.row(row)` returns the `Schedule` of one row, also of a calendar file
