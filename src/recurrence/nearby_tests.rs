@@ -296,8 +296,8 @@ fn a_change_late_in_a_window_is_seen() {
     assert_eq!(page.items[149], at("20240310T072900Z"));
 }
 
-/// A cursor names a period up to a day before its last item. The scan skips
-/// that period, but has to report it.
+/// A cursor names a period as far before its last item as the least offset of
+/// the zone. The scan skips that period in summer, but has to report it.
 #[test]
 fn a_cursor_of_a_counted_rule_still_has_a_restart() {
     let source = "DTSTART;TZID=America/New_York:19900101T000000\nRRULE:FREQ=HOURLY;COUNT=2000000";
@@ -305,24 +305,23 @@ fn a_cursor_of_a_counted_rule_still_has_a_restart() {
     let schedule = Schedule::parse(source).unwrap();
     let plan = schedule.compile_in(zone, PRE_TRANSITION).unwrap();
     let at = |text: &str| text.parse::<Instant>().unwrap();
-    let start = at("20500101T090000Z");
-    let window = start..at("20500102T090000Z");
+    let start = at("20500701T090000Z");
+    let window = start..at("20500702T090000Z");
     let page = plan.first_page(window, Limits::default()).unwrap();
     assert_eq!((page.items.len(), page.more), (24, None));
     let limits = Limits {
-        items: 2,
+        items: 1,
         work: 1000,
     };
-    let window = start..at("20500102T090000Z");
+    let window = start..at("20500702T090000Z");
     let cursor = plan.first_page(window, limits).unwrap().more.unwrap();
     let text = cursor.to_string();
     let period = i64::from_str_radix(text.split('.').nth(7).unwrap(), 16).unwrap();
-    // The last item is 10:00 UTC. The restart is the last hour that starts at
-    // or before its label read at offset -24, which is 10:00 the day before.
-    // The engine may keep one up to 90 minutes earlier.
+    // The item is 09:00 UTC, which New York reads as 05:00 in July. The
+    // restart is the last hour that starts at or before that instant at the
+    // least offset, -5 hours, which is 04:00. The scan seeks to 05:00.
     let days = (start.0 / DAY) - at("19900101T000000Z").0 / DAY;
-    let last = (days - 1) * 24 + 10;
-    assert!((last - 1..=last).contains(&period), "{period} {last}");
+    assert_eq!(period, days * 24 + 4);
 }
 
 /// A window reads the labels in it and no others when its offset is known.
@@ -359,7 +358,7 @@ fn a_window_costs_about_its_items() {
         assert!(spent <= most, "{rule}: {spent}");
         let (hit, spent) = measure(|| plan.matches(Instant(lo), most));
         assert!(hit == Ok(true) && spent <= most, "{rule}: {hit:?} {spent}");
-        // The next page does not walk from its restart, a day earlier.
+        // The next page does not walk from its restart, which is earlier.
         let window = Instant(lo)..Instant(lo + DAY);
         let cursor = plan.first_page(window.clone(), limits).unwrap().more;
         let next = || plan.next_page(window, &cursor.unwrap(), limits);
@@ -370,37 +369,41 @@ fn a_window_costs_about_its_items() {
 }
 
 /// The restarts that a skip reports are those that a visit of every period
-/// would keep: the period of the label a day before the window, and then each
-/// first one that starts at least 90 minutes after the last. A page restarts at
-/// the last of them that starts no later than a day before its last item.
+/// would keep: the period of the window at the least offset of the zone, and
+/// then each first one that starts at least 112 seconds after the last, a
+/// 32nd of the hour between its offsets. A page restarts at the last of them
+/// that starts no later than its last item read at the least offset.
 #[test]
 fn a_cursor_names_the_restart_of_a_full_scan() {
     let zone = IanaZone::load("America/New_York").unwrap().as_zone();
     let at = |text: &str| text.parse::<Instant>().unwrap();
-    let (seed, start) = (at("19900101T000000Z"), at("20500101T090000Z"));
+    // In July, so that the scan skips an hour and reports its restarts.
+    let (seed, start) = (at("19900101T000000Z"), at("20500701T090000Z"));
     // The length of a period, and the periods from one restart to the next.
     for (rule, stride, step) in [
-        ("MINUTELY", 60, 90),
-        ("SECONDLY;INTERVAL=1200", 1200, 5),
-        ("HOURLY", 3600, 2),
+        ("SECONDLY", 1, 112),
+        ("MINUTELY", 60, 2),
+        ("HOURLY", 3600, 1),
     ] {
         let source = format!(
             "DTSTART;TZID=America/New_York:19900101T000000\nRRULE:FREQ={rule};COUNT=2000000000"
         );
         let schedule = Schedule::parse(&source).unwrap();
         let plan = schedule.compile_in(zone.clone(), PRE_TRANSITION).unwrap();
-        let first = (start.0 - DAY - seed.0) / stride;
+        let first = (start.0 - 5 * 3600 - seed.0) / stride;
         for items in [1, step, step + 1, 2 * step - 1, 2 * step, 3 * step + 1] {
             let limits = Limits {
                 items: items as usize,
                 work: 10_000,
             };
-            let window = start..at("20500104T090000Z");
+            let window = start..at("20500704T090000Z");
             let page = plan.first_page(window, limits).unwrap();
             assert_eq!(page.items.len(), items as usize);
             let text = page.more.unwrap().to_string();
             let field = |n| i64::from_str_radix(text.split('.').nth(n).unwrap(), 16).unwrap();
-            let restart = first + (items - 1) / step * step;
+            // The last item read at the least offset is this far past `first`.
+            let reach = (items - 1) * stride + 1;
+            let restart = first + reach / (step * stride) * step;
             // Each earlier period has spent one COUNT.
             assert_eq!((field(7), field(8)), (restart, restart), "{rule} {items}");
         }

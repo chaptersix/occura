@@ -284,6 +284,19 @@ and proves a sufficient suffix cutoff given a maximum offset. The
 interior, and page lookahead. Deriving the dynamic cutoff from the Rust
 collector and composing it with earlier errors remain open.
 
+The maximum offset of the cutoff is a premise, not a constant. `suffix`
+holds for any `maxOffset` that no offset of a later candidate exceeds: once
+`hi <= lower - maxOffset`, no label from `lower` on is relevant. A sub-daily
+scan in an IANA zone takes the greatest offset of that zone for it, and the
+least offset for its seek. Both come from the transitions of the zone with its
+initial offset, read once and kept with the zone, the least one rounded down
+and the greatest one up to four seconds. A caller-supplied table has them from
+its validation. Other IANA scans keep one day on either side, which
+also meets the premise. A [test](../src/recurrence/spans_tests.rs) compares
+the two offsets of every bundled zone with its offsets at sampled instants.
+That they bound the instants between the samples rests on the adapter reading
+every change up to the year 2100, after which the rules repeat.
+
 [Page](../formal/Page.lean) proves that one lookahead preserves both
 page contents and cursor, and resuming from that cursor yields exactly
 the nonempty suffix of a strictly ordered result. When the lookahead
@@ -2680,7 +2693,8 @@ Their models use supplied offset bounds or the plain successor.
 
 A scan skips the labels before its `floor` and ends at a label from which on
 no instant can precede the cutoff. Both need bounds on the offset. Those of
-an IANA zone are a day on either side. `Neighborhood::offsets` in
+a sub-daily scan in an IANA zone are the least and greatest offsets of the
+zone. `Neighborhood::offsets` in
 [zone.rs](../src/recurrence/zone.rs) gives closer ones at a UTC instant `t`,
 as `(min, max)`, for sub-daily rules in local labels:
 
@@ -2715,8 +2729,8 @@ the bounds of the whole zone after that. The probe declines two changes
 close together and the ends of the era, and the scan then uses the bounds of
 the zone for everything.
 
-A cursor of a counted rule names a restart by the bounds of the zone, and
-cursors do not change. `Scan::approach` therefore seeks a second time, from
+A cursor of a counted rule names a restart by the bounds of the zone, not by
+these closer ones. `Scan::approach` therefore seeks a second time, from
 where `Scan::seek_uniform` ends. It applies to plain
 counted rules whose prefix [can be skipped](#counted-uniform-periods), so
 each skipped period spends one COUNT. It reports the skipped periods that a

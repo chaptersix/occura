@@ -311,9 +311,6 @@ impl Plan {
         let ranked = self.0.zone.is_none() && rule.plain() && grid.fixed();
         (!ranked).then_some((grid, limit))
     }
-    fn offsets(&self) -> (i64, i64) {
-        self.0.zone.as_ref().map_or((0, 0), |z| (z.min, z.max))
-    }
     /// First page of a window, with a [`Cursor`] for [`Plan::next_page`].
     ///
     /// The items, errors and work are those of [`Plan::between`].
@@ -391,8 +388,9 @@ impl Plan {
         if (cursor.period, cursor.used) == (0, 0) {
             return true;
         }
-        let reach = cursor.last + 1 + self.offsets().0;
         self.restart_grid().is_some_and(|(grid, limit)| {
+            // Cursors saved with a wider envelope restart earlier, so pass.
+            let reach = cursor.last + 1 + self.0.offset_bounds(&grid).0;
             (1..=grid.seek(reach)).contains(&cursor.period) && (0..=limit).contains(&cursor.used)
         })
     }
@@ -422,13 +420,15 @@ impl Plan {
         if l.items > 65536 {
             return Err(Error::InputLimit);
         }
-        let (min, max) = self.offsets();
         let cap = l.items + 1;
-        let mut trail = self.restart_grid().map(|_| Trail {
-            marks: VecDeque::new(),
-            min,
-            max,
-            cap,
+        let mut trail = self.restart_grid().map(|(grid, _)| {
+            let (min, max) = self.0.offset_bounds(&grid);
+            Trail {
+                marks: VecDeque::new(),
+                min,
+                max,
+                cap,
+            }
         });
         let restart = (from.period, from.used);
         let found = self

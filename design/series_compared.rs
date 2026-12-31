@@ -1900,7 +1900,7 @@ mod generated {
             ("Utc series", 247),
             ("Zoned series", 1_641),
             ("a cursor in the last second of a window", 3_063),
-            ("a small budget that suffices", 16_714),
+            ("a small budget that suffices", 16_726),
             ("between", 1_407),
             ("between that fails in 2 ways", 9),
             ("between with InputLimit", 19),
@@ -1959,7 +1959,7 @@ mod generated {
             ("series without overrides", 352),
             ("the same with a rejected label", 84),
             ("the same with an item behind it", 67),
-            ("too small a budget", 4_405),
+            ("too small a budget", 4_393),
             ("unmatched", 2_603),
             ("unmatched with MissingTime", 32),
             ("unmatched with RepeatedTime", 8),
@@ -2058,7 +2058,7 @@ mod generated {
         });
         tally.check(&[
             ("a cursor in the last second of a window", 930),
-            ("a small budget that suffices", 3_975),
+            ("a small budget that suffices", 3_978),
             ("between", 407),
             ("between that fails in 2 ways", 2),
             ("between with InputLimit", 1),
@@ -2103,7 +2103,7 @@ mod generated {
             ("sets that exclude a member", 392),
             ("sets with a plan", 194),
             ("sets with a set in them", 335),
-            ("too small a budget", 1_245),
+            ("too small a budget", 1_242),
         ]);
     }
 

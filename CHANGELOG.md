@@ -7,6 +7,13 @@
 - `Plan::zone_versions` and `Series::zone_versions` give the name and version of
   every time zone that the plan or series used, the zone of a DTEND and those of
   overrides included (#261).
+- A sub-daily rule in local time in an IANA zone is bounded by the least and
+  greatest offsets of that zone, not by a day on either side. No occurrence
+  changes. A query can charge less work, so one that returned
+  `BudgetExceeded` can now succeed, or report the error of a label that it
+  now reaches. A `Cursor` of such a rule with COUNT can name a later restart,
+  so its text differs. Cursors saved before are still accepted. An earlier
+  release can reject one saved now (#303).
 
 ### Python package
 
