@@ -24,7 +24,7 @@ use alloc::boxed::Box as Shared;
 #[cfg(target_has_atomic = "ptr")]
 use alloc::sync::Arc as Shared;
 #[cfg(feature = "iana")]
-use core::sync::atomic::{AtomicI32, Ordering};
+use core::sync::atomic::{AtomicU32, Ordering};
 
 /// Seconds to subtract from a tick before asking jiff about it, and to add
 /// to every tick in the answer. It is zero or one Gregorian cycle.
@@ -307,7 +307,8 @@ impl Zone {
     /// The least and greatest offsets of the zone, so that the instants of a
     /// label `x` lie in `x - max..=x - min`. A table gives them with its
     /// initial offset. A bundled zone is read for them when first asked, while
-    /// its `min` and `max` are bounds that need no search.
+    /// its `min` and `max` are bounds that need no search. It gives them as
+    /// [`OffsetRange`] keeps them.
     #[cfg(feature = "iana")]
     pub(super) fn envelope(&self) -> (i64, i64) {
         match &self.source {
@@ -600,46 +601,45 @@ pub struct IanaZone {
     range: OffsetRange,
 }
 
-/// The least and greatest offsets of a zone, once they have been asked for. To
-/// find them takes longer than to load the zone.
+/// Bounds on the offsets of a zone, once they have been asked for. To find
+/// them takes longer than to load the zone. Both share one word, because every
+/// plan and override holds a zone and code for a larger one is larger. So they
+/// are whole steps of four seconds: the least offset rounded down and the
+/// greatest one up, at most three seconds wider than the offsets themselves.
 #[cfg(feature = "iana")]
 #[derive(Debug)]
-struct OffsetRange(AtomicI32, AtomicI32);
+struct OffsetRange(AtomicU32);
 
 #[cfg(feature = "iana")]
 impl OffsetRange {
-    /// No offset is this far from UTC.
-    const UNKNOWN: i32 = i32::MIN;
+    /// It would be an offset of -4 seconds alone, which no zone has. One that
+    /// did would be read again each time.
+    const UNKNOWN: u32 = u32::MAX;
+    const STEP: i64 = 4;
     const fn new() -> Self {
-        Self(AtomicI32::new(Self::UNKNOWN), AtomicI32::new(Self::UNKNOWN))
+        Self(AtomicU32::new(Self::UNKNOWN))
     }
-    /// Every thread that computes a bound finds the same number, so no order
-    /// between the two or between threads matters.
+    /// Every thread that computes it finds the same numbers, so no order between
+    /// them matters.
     fn get(&self, compute: impl FnOnce() -> (i64, i64)) -> (i64, i64) {
-        let (min, max) = self.load();
-        if min != Self::UNKNOWN && max != Self::UNKNOWN {
-            return (min.into(), max.into());
+        let mut known = self.0.load(Ordering::Relaxed);
+        if known == Self::UNKNOWN {
+            // Offsets are less than two days, so each count of steps fits.
+            let (min, max) = compute();
+            let low = min.div_euclid(Self::STEP) as u16;
+            let high = (max + Self::STEP - 1).div_euclid(Self::STEP) as u16;
+            known = u32::from(low) << 16 | u32::from(high);
+            self.0.store(known, Ordering::Relaxed);
         }
-        let (min, max) = compute();
-        if let (Ok(low), Ok(high)) = (i32::try_from(min), i32::try_from(max)) {
-            self.0.store(low, Ordering::Relaxed);
-            self.1.store(high, Ordering::Relaxed);
-        }
-        (min, max)
-    }
-    fn load(&self) -> (i32, i32) {
-        (
-            self.0.load(Ordering::Relaxed),
-            self.1.load(Ordering::Relaxed),
-        )
+        let seconds = |steps: u32| i64::from(steps as u16 as i16) * Self::STEP;
+        (seconds(known >> 16), seconds(known))
     }
 }
 
 #[cfg(feature = "iana")]
 impl Clone for OffsetRange {
     fn clone(&self) -> Self {
-        let (min, max) = self.load();
-        Self(AtomicI32::new(min), AtomicI32::new(max))
+        Self(AtomicU32::new(self.0.load(Ordering::Relaxed)))
     }
 }
 
@@ -895,14 +895,16 @@ mod offset_range_cache {
     use super::*;
 
     #[test]
-    fn the_offsets_are_searched_until_both_are_known() {
-        let range = OffsetRange::new();
-        assert_eq!(range.get(|| (-18000, -14400)), (-18000, -14400));
-        assert_eq!(range.clone().get(|| unreachable!()), (-18000, -14400));
-        // Another thread has stored one bound and not yet the other.
-        for (min, max) in [(5, OffsetRange::UNKNOWN), (OffsetRange::UNKNOWN, 5)] {
-            let half = OffsetRange(AtomicI32::new(min), AtomicI32::new(max));
-            assert_eq!(half.get(|| (5, 6)), (5, 6));
+    fn the_offsets_are_read_once_and_rounded_outward() {
+        for (read, kept) in [
+            ((-18000, -14400), (-18000, -14400)),
+            ((-17762, 45185), (-17764, 45188)),
+            ((-93599, 93599), (-93600, 93600)),
+            ((0, 0), (0, 0)),
+        ] {
+            let range = OffsetRange::new();
+            assert_eq!(range.get(|| read), kept);
+            assert_eq!(range.clone().get(|| unreachable!()), kept);
         }
     }
 }

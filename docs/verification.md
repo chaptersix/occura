@@ -289,8 +289,9 @@ holds for any `maxOffset` that no offset of a later candidate exceeds: once
 `hi <= lower - maxOffset`, no label from `lower` on is relevant. A sub-daily
 scan in an IANA zone takes the greatest offset of that zone for it, and the
 least offset for its seek. Both come from the transitions of the zone with its
-initial offset, read once and kept with the zone. A caller-supplied table has
-them from its validation. Other IANA scans keep one day on either side, which
+initial offset, read once and kept with the zone, the least one rounded down
+and the greatest one up to four seconds. A caller-supplied table has them from
+its validation. Other IANA scans keep one day on either side, which
 also meets the premise. A [test](../src/recurrence/spans_tests.rs) compares
 the two offsets of every bundled zone with its offsets at sampled instants.
 That they bound the instants between the samples rests on the adapter reading
