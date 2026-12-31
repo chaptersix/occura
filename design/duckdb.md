@@ -1,10 +1,9 @@
 # DuckDB extension: a spike
 
-**Recommendation: wait.** The extension works, is fast, needs no unsafe code
-of ours and would be accepted. Two things are missing: a sign that DuckDB users
-want it, and an ABI that outlives one patch release of DuckDB. Keep the
-[prototype](../spikes/duckdb) as it is, publish nothing, and look again when
-one of the [conditions](#when-to-look-again) holds.
+**Since [#282](https://github.com/chaptersix/occura/issues/282) the prototype
+is a maintained extension, [bindings/duckdb](../bindings/duckdb/README.md).**
+That README has what it does now. What follows is the record of the spike, whose
+recommendation was to wait. It still is not published.
 
 This answers [#37](https://github.com/chaptersix/occura/issues/37). Outside
 facts were read on 2026-12-24. The prototype is not part of the published
@@ -34,7 +33,7 @@ the [batch API](../docs/host.md#batches) once per DuckDB vector of 2,048 rows,
 or once per run of rows with an equal window and effort. The table function
 uses a handle, as it has one schedule. Every
 [single-call conformance case](../host/conformance.json) but those of `previous` gives the expected status, reason
-and instants [through SQL](../spikes/duckdb/sql/conformance.sql), 152 of 152.
+and instants [through SQL](../bindings/duckdb/sql/conformance.sql), 152 of 152.
 SQL has no `previous`, so its cases are not run. It has no `matches` or `resume`: the script asks `occura_due` for a window of
 one second and for the window after the cursor.
 
@@ -126,6 +125,22 @@ repeat are shared within a call only, and each call loads its zones again. A
 zone cache that outlives a call would help every host that works in vectors.
 How much of the 16 to 20% is zones was not measured.
 
+**Keeping the zones does not close that gap.** The extension now keeps them
+for each thread. On 2026-12-31, on a shared VM with four CPUs, `rows time
+calendar 1000000 due` gave these medians of three passes in seconds. `2048-kept`
+is what the extension does.
+
+| Call | Threads | One call per thread | Calls of 2,048 | 2,048, zones kept |
+|---|---:|---:|---:|---:|
+| `next` | 1 | 6.87 | 7.60 | 7.66 |
+| | 4 | 1.73 | 1.99 | 2.19 |
+| Due in a day | 1 | 5.19 | 6.15 | 5.80 |
+| | 4 | 1.93 | 1.53 | 1.40 |
+
+The runs are noisy, and keeping the zones makes no difference that they can
+show. So loading zones was not the cost. A guess, not measured: a short call
+shares fewer equal rows, because its first parts are small.
+
 ## Errors and limits in SQL
 
 * **A row never fails the query.** It has a NULL `instant` or `items`, and a
@@ -135,7 +150,7 @@ How much of the 16 to 20% is zones was not measured.
   gives a NULL struct.
 * **Aggregates hide failures.** `min(...)` skips NULL, so a calendar whose rows
   all failed looks like one with nothing planned. Count the statuses beside it,
-  as [the examples](../spikes/duckdb/sql/examples.sql) do.
+  as [the examples](../bindings/duckdb/sql/examples.sql) do.
 * **The effort limit** is per row, `effort`, 100,000 by default. A row over it
   has the status `budget-exceeded`. The limit per call is not used, because a
   scalar function must answer every row it is given.

@@ -6,7 +6,7 @@ use duckdb_neo::{
     signature::{FunctionParameter, SignatureBuilder},
     types::TimestampTzValue,
 };
-use occura_host::{Format, Handle, NamedPolicy, Rows, Status, Stop, open};
+use occura_host::{Rows, Status};
 
 const MICROS: i64 = 1_000_000;
 /// The effort of each row unless the caller gives one.
@@ -35,6 +35,7 @@ pub fn options(signature: SignatureBuilder) -> SignatureBuilder {
         .param(name("zone"))
         .param(name("dtstart"))
         .param(name("policy"))
+        .param(name("length"))
         .param(FunctionParameter::with_default("effort", EFFORT))
 }
 
@@ -49,13 +50,12 @@ pub struct Columns<'a> {
     pub start: Vec<Option<&'a str>>,
     pub zone: Vec<Option<&'a str>>,
     pub policy: Vec<Option<&'a str>>,
-    /// The functions take no lengths, so every row has none.
     pub length: Vec<Option<&'a str>>,
 }
 
 impl<'a> Columns<'a> {
     /// Read `format` and `text` from the first two arguments and `zone`,
-    /// `dtstart` and `policy` from those at `options`.
+    /// `dtstart`, `policy` and `length` from those at `options`.
     pub fn read(
         input: &'a VectorCollection,
         options: usize,
@@ -65,6 +65,7 @@ impl<'a> Columns<'a> {
         let text = |i| input.get_vector_at::<String>(i)?.reader();
         let (format, rule) = (text(0)?, text(1)?);
         let (zone, start, policy) = (text(options)?, text(options + 1)?, text(options + 2)?);
+        let length = text(options + 3)?;
         let mut out = Self::default();
         for i in 0..n {
             let (Some(f), Some(t)) = (format.get(i)?, rule.get(i)?) else {
@@ -79,7 +80,7 @@ impl<'a> Columns<'a> {
             out.start.push(start.get(i)?);
             out.zone.push(zone.get(i)?);
             out.policy.push(policy.get(i)?);
-            out.length.push(None);
+            out.length.push(length.get(i)?);
         }
         Ok(out)
     }
@@ -95,34 +96,19 @@ impl<'a> Columns<'a> {
         )
         .expect("the columns have one length")
     }
-
-    /// The text for a row that was refused. A batch reports codes only, so
-    /// this opens the row again and repeats its query.
-    pub fn message<T>(
-        &self,
-        i: usize,
-        query: impl FnOnce(&Handle) -> std::result::Result<T, Stop>,
-    ) -> Option<String> {
-        let single = || {
-            let format = Format::from_name(self.format[i])?;
-            let policy = self.policy[i].map(NamedPolicy::from_name).transpose()?;
-            query(&open(
-                format,
-                self.text[i],
-                self.start[i],
-                self.zone[i],
-                policy,
-                None,
-            )?)
-        };
-        single().err().map(|stop: Stop| stop.to_string())
-    }
 }
 
 /// The name of a status code.
 pub fn status(code: u32) -> &'static str {
     let known = Status::ALL.iter().find(|s| s.code() == code);
     known.map_or("unknown", |s| s.name())
+}
+
+/// The text of a refused row, and nothing for a value.
+pub fn message(status: u32, reason: u32) -> Option<String> {
+    (reason != 0)
+        .then(|| occura_host::status_message(status, reason))
+        .flatten()
 }
 
 /// The end of the run of equal values that starts at `from`. A batch call has

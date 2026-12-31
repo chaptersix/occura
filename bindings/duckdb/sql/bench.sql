@@ -11,9 +11,6 @@ CREATE TABLE rows AS FROM read_csv('target/rows.csv', header = true, parallel = 
 SELECT 'scan', sum(strlen(format) + strlen(schedule) + coalesce(strlen(zone), 0)) FROM rows;
 SELECT 'scan', sum(strlen(format) + strlen(schedule) + coalesce(strlen(zone), 0)) FROM rows;
 SELECT 'scan', sum(strlen(format) + strlen(schedule) + coalesce(strlen(zone), 0)) FROM rows;
-SELECT 'next control', sum(epoch(occura_next_control(format, schedule, to_timestamp(1800003600), zone := zone).instant)::BIGINT) FROM rows;
-SELECT 'next control', sum(epoch(occura_next_control(format, schedule, to_timestamp(1800003600), zone := zone).instant)::BIGINT) FROM rows;
-SELECT 'next control', sum(epoch(occura_next_control(format, schedule, to_timestamp(1800003600), zone := zone).instant)::BIGINT) FROM rows;
 SELECT 'next', sum(epoch(occura_next(format, schedule, to_timestamp(1800003600), zone := zone).instant)::BIGINT) FROM rows;
 SELECT 'next', sum(epoch(occura_next(format, schedule, to_timestamp(1800003600), zone := zone).instant)::BIGINT) FROM rows;
 SELECT 'next', sum(epoch(occura_next(format, schedule, to_timestamp(1800003600), zone := zone).instant)::BIGINT) FROM rows;

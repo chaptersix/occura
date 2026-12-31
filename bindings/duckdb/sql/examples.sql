@@ -32,3 +32,13 @@ SELECT occura_due('cron-kubernetes', '0 9 * * *', TIMESTAMPTZ '2025-01-01', TIME
 .print One schedule as a table
 SELECT count(*), min(instant), max(instant)
 FROM occura_between('cron-kubernetes', '* * * * *', TIMESTAMPTZ '2025-01-01', TIMESTAMPTZ '2025-02-01');
+
+.print The occurrences that overlap a window, each with its key, start and end
+SELECT unnest(occura_spans('cron-kubernetes', '0 9 * * *', TIMESTAMPTZ '2025-01-01 09:30', TIMESTAMPTZ '2025-01-02', length := 'PT1H').items, recursive := true);
+
+.print The events of a calendar file, from read_blob for a file on disk
+SELECT unnest(e, max_depth := 1) FROM (SELECT unnest(occura_calendar(
+    encode('BEGIN:VCALENDAR' || chr(13) || chr(10) || 'VERSION:2.0' || chr(13) || chr(10) || 'BEGIN:VEVENT' || chr(13) || chr(10) ||
+        'UID:a@example.com' || chr(13) || chr(10) || 'DTSTART:20250103T160000Z' || chr(13) || chr(10) || 'DURATION:PT1H' || chr(13) || chr(10) ||
+        'RRULE:FREQ=WEEKLY;COUNT=2' || chr(13) || chr(10) || 'END:VEVENT' || chr(13) || chr(10) || 'END:VCALENDAR' || chr(13) || chr(10)),
+    TIMESTAMPTZ '2025-01-01', TIMESTAMPTZ '2025-02-01').events) AS e);

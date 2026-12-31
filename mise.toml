@@ -573,8 +573,8 @@ run = [
 
 # The DuckDB spike. See design/duckdb.md. `check` and `verify` do not run it.
 [tasks.duckdb]
-description = "The DuckDB prototype: lints, tests, examples and conformance cases, on Linux"
-dir = "spikes/duckdb"
+description = "The DuckDB extension: lints, tests, examples and conformance cases, on Linux"
+dir = "bindings/duckdb"
 tools = { duckdb = "2.0.1" }
 run = [
   "cargo fmt --check",
@@ -587,8 +587,8 @@ run = [
 ]
 
 [tasks.duckdb-bench]
-description = "Time the DuckDB prototype over a million rows: mise run duckdb-bench distinct. Use an idle host"
-dir = "spikes/duckdb"
+description = "Time the DuckDB extension over a million rows: mise run duckdb-bench distinct. Use an idle host"
+dir = "bindings/duckdb"
 depends = ["duckdb"]
 usage = 'arg "<mix>" help="distinct or calendar"'
 tools = { duckdb = "2.0.1" }
@@ -599,8 +599,8 @@ run = [
 ]
 
 [tasks.duckdb-wasm]
-description = "Build the DuckDB prototype for DuckDB-Wasm"
-dir = "spikes/duckdb"
+description = "Build the DuckDB extension for DuckDB-Wasm"
+dir = "bindings/duckdb"
 tools = { emsdk = "6.0.9" }
 run = [
   "rustup target add wasm32-unknown-emscripten",
