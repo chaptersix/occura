@@ -6,23 +6,30 @@ needs no WASI, no clock and no JavaScript, and includes the time zone data.
 The host API defines what every call means. This page defines how to make it.
 Neither the modules nor the wrapper are published.
 
-There are two modules. Load the first unless you open calendar files:
+There are three modules. Load the first unless you open calendar files or
+Temporal specs:
 
 | Module | Wrapper | Has | Bytes, about | With gzip, about |
 |---|---|---|---|---|
-| `occura_wasm.wasm` | `occura.js` | Rules and cron lines | 654,000 | 228,000 |
-| `occura_calendar.wasm` | `calendar.js`, which loads `occura.js` | All of the first and [calendar files](#calendar-files) | 917,000 | 323,000 |
+| `occura_wasm.wasm` | `occura.js` | Rules and cron lines | 656,000 | 230,000 |
+| `occura_calendar.wasm` | `calendar.js`, which loads `occura.js` | All of the first and [calendar files](#calendar-files) | 933,000 | 329,000 |
+| `occura_temporal.wasm` | `temporal.js`, which loads `occura.js` | All of the first and [Temporal specs](#temporal-specs) | 732,000 | 257,000 |
 
 ```sh
 mise run wasm        # build, test in Node, check the sizes
 mise run wasm-bench  # time calls in Node
 ```
 
-The build writes both modules to `target/wasm32-unknown-unknown/release` and
-the wrapper, `occura.js` and `calendar.js` with their types, to `target/js`, all
-in `bindings/wasm`. The second module is the same crate with the feature
-`calendar`. The task fails if a module, compressed by Node's `gzipSync` at level
+The build writes all the modules to `target/wasm32-unknown-unknown/release` and
+the wrapper, `occura.js`, `calendar.js` and `temporal.js` with their types, to `target/js`, all
+in `bindings/wasm`. The second and third modules are the same crate with the
+features `calendar` and `temporal`. The task fails if a module, compressed by Node's `gzipSync` at level
 9, is larger than its limit in [mise.toml](../mise.toml).
+
+The directory is laid out as the npm package `occura`, which is private and not
+published. After the build, `import { Occura } from "occura"` finds the wrapper,
+`occura/calendar` and `occura/temporal` the other two, and
+`occura/occura_wasm.wasm` and its like the modules.
 
 ## TypeScript
 
@@ -173,7 +180,53 @@ MiB, the most that is read, with 58,090 events that repeat yearly by BYWEEKNO to
 3.2 s in Node 24 on one machine, and 65,536 daily events in 5 MiB took 0.2 s. In a
 page, open files that you did not write in a worker.
 
+`calendar.zoneVersions(row)` is the name and version of every time zone that a
+row used, or `null` for a row that did not open, and `calendar.unmatched(row)`
+the [changed instances that no rule contains](host.md#calls-on-rows).
+
 `OccuraCalendar.load` throws a `TypeError` for `occura_wasm.wasm`.
+
+## Temporal specs
+
+`OccuraTemporal` of `temporal.js` has every call of `Occura` and
+`openTemporalSpec`, which is [`open_temporal_spec`](host.md#temporal-specs). Its
+module, `occura_temporal.wasm`, is the crate with the feature `temporal`.
+Values are typed arrays, and nothing is read from JSON or Protobuf.
+
+```js
+import { OccuraTemporal } from "./temporal.js";
+
+const wasm = await fetch("occura_temporal.wasm");
+const occura = await OccuraTemporal.load(await wasm.arrayBuffer());
+
+// Each field is triples of start, end and step. None has a default.
+const noon = {
+  second: Int32Array.of(0, 0, 0),
+  minute: Int32Array.of(0, 0, 0),
+  hour: Int32Array.of(12, 0, 0),
+  dayOfMonth: Int32Array.of(1, 31, 1),
+  month: Int32Array.of(1, 12, 1),
+  dayOfWeek: Int32Array.of(1, 5, 1),
+};
+const weekdays = occura.openTemporalSpec({ calendars: [noon] }, { zone: "Europe/London" });
+weekdays.next(1_798_761_600n); // 1798804800n
+weekdays.close();
+
+// Pairs of every and phase in seconds.
+const hourly = occura.openTemporalSpec({ intervals: BigUint64Array.of(3600n, 60n) });
+hourly.next(0n); // 60n
+hourly.close();
+```
+
+## Messages and cancelling
+
+`occura.statusMessage(status, reason)` is the message of the two codes of a
+batch row, or `null` for a code that the module does not know.
+
+A module has one thread and no imports, so nothing can set a
+[cancellation](host.md#cancellation) flag while a call runs. Ask a batch in
+spans, or with `callEffort`, to stop between calls. A batch that keeps its text
+(`keep` false) keeps the time zones that it has loaded.
 
 ## Demo page
 
@@ -246,7 +299,8 @@ Unless the status is 0, nothing but the record is written.
 | `occura_end_of(handle, start, effort, out)` | `value`: the end. `count`: 0 if no occurrence starts at `start`, else 1 |
 | `occura_overlapping(handle, start, end, max_items, effort, keys, starts, ends, cursor, room, out)` | `count` occurrences in the columns `keys`, `starts` and `ends`, each of `room` `i64`. With `more` 1, `cursor`, two `i64`, has the start and the key to resume after. `value` is 0 |
 | `occura_resume_overlapping(handle, start, end, last_start, last_key, max_items, effort, keys, starts, ends, cursor, room, out)` | The same |
-| `occura_versions(text, room, out)` | `count` bytes of JSON at `text`: `engine`, `tzdb`, `profiles` and, in `occura_calendar.wasm`, `icalendar` |
+| `occura_versions(text, room, out)` | `count` bytes of JSON at `text`: `engine`, `tzdb`, `profiles`, in `occura_calendar.wasm` `icalendar` and in `occura_temporal.wasm` `temporal_spec` |
+| `occura_status_message(status, reason, text, room, out)` | `count` bytes at `text`: the message of the two codes of a batch row. `count` is 0 for a code that the module does not know |
 | `occura_message(text, room, out)` | `count` bytes at `text`: why the last call had no value. The calls of this one, `occura_alloc` and `occura_free` do not count |
 | `occura_batch_open(cells, rows, keep, out)` | `value`: a handle. For bad text, the row |
 | `occura_batch_row(handle, row, out)` | `value`: the handle of a schedule |
@@ -267,10 +321,28 @@ Unless the status is 0, nothing but the record is written.
 | `occura_calendar_line(handle, row, out)` | `value`: the line where the row begins. `count`: 1 |
 | `occura_calendar_fault_line(handle, row, out)` | `value`: the line of its fault. `count`: 0 if the row opened, else 1 |
 
+| `occura_calendar_zone_versions(handle, row, text, room, out)` | `count` bytes at `text`: a line with the name and one with the version of each zone that the row used. `value`: 0 if the row did not open, else 1 |
+| `occura_unmatched(handle, effort, items, room, out)` | `count` instants at `items`, a column of `room` `i64`: [the changed instances that no rule contains](host.md#calls-on-rows). The handle is that of a schedule |
+
 The text of a calendar is octets and never `invalid-utf8`: a line that is not UTF-8
 is a fault of the file or of a row. The handle is that of a batch, for every call that
 takes one, and `occura_close` frees it. The last five are `closed-handle` for a batch
-that is not a calendar, and `invalid` past the last row.
+that is not a calendar, and `invalid` past the last row. That is so for
+`occura_calendar_zone_versions` too.
+
+`occura_temporal.wasm` has this one too:
+
+| Export | Record |
+|---|---|
+| `occura_temporal_open(cells, calendars, exclusions, ranges, range_count, intervals, interval_count, crons, cron_count, bounds, flags, zone, zone_len, policy, policy_len, length, length_len, out)` | `value`: the handle of a schedule |
+
+`cells` has nine `u32` for each calendar and then each exclusion of
+[a spec](host.md#temporal-specs): the number of ranges of `second`, `minute`,
+`hour`, `day_of_month`, `month`, `year` and `day_of_week`, and the address and
+length of the comment. `ranges` has three `i32` for each range, in the same
+order. `intervals` has an `u64` period and phase for each interval, `crons`
+the address and length of each string as two `u32`, and `bounds` the start and
+the end as two `i64`. `flags` is 1 with a start, plus 2 with an end.
 
 Instants and `call_effort` are 64 bits wide, and every other number is `u32`.
 In a batch:

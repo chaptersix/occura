@@ -821,3 +821,17 @@ test("closing gives the memory back", async () => {
   for (let i = 0; i < 200; i++) round();
   assert.equal(occura.memoryBytes, before);
 });
+
+test("the message of a batch row", () => {
+  using batch = occura.openBatch({ format: "cron-kubernetes", text: ["0 25 * * *", "0 9 * * *"] });
+  const { status, reason } = batch.next(0n);
+  let message;
+  try {
+    occura.open("cron-kubernetes", "0 25 * * *");
+  } catch (error) {
+    message = error.message;
+  }
+  assert.equal(occura.statusMessage(status[0], reason[0]), message);
+  assert.equal(occura.statusMessage(status[1], reason[1]), "ok");
+  assert.equal(occura.statusMessage(4000, 0), null);
+});

@@ -90,6 +90,73 @@ impl Module {
         })
     }
 
+    /// The zones that a row used, as a line with the name and one with the
+    /// version for each. The value is 0 for a row that did not open, else 1.
+    pub fn calendar_zone_versions(
+        &mut self,
+        handle: u64,
+        row: u32,
+        text: usize,
+        room: u32,
+        out: usize,
+    ) -> u32 {
+        let mut lines = String::new();
+        let found = match calendar_of(&self.objects, handle, row as usize) {
+            Ok(calendar) => calendar.zone_versions(row as usize).map(|versions| {
+                for (name, version) in versions {
+                    for part in [name, version] {
+                        lines.push_str(part);
+                        lines.push('\n');
+                    }
+                }
+            }),
+            Err(problem) => return self.simple(out, |_| Err(problem)),
+        };
+        self.call(out, |m| {
+            let plain = |problem| (problem, Record::default());
+            m.memory.check::<u8>(text, room as usize).map_err(plain)?;
+            let record = Record {
+                value: found.is_some().into(),
+                count: lines.len() as u32,
+                ..Record::default()
+            };
+            if record.count > room {
+                return Err((Problem::Own(Own::BufferTooSmall), record));
+            }
+            m.memory.store(text, lines.as_bytes()).map_err(plain)?;
+            Ok(record)
+        })
+    }
+
+    /// The keys of the changed instances that no rule contains, written to
+    /// `room` instants at `items`.
+    pub fn unmatched(
+        &mut self,
+        handle: u64,
+        effort: u32,
+        items: usize,
+        room: u32,
+        out: usize,
+    ) -> u32 {
+        self.call(out, |m| {
+            let plain = |problem| (problem, Record::default());
+            m.memory.check::<i64>(items, room as usize).map_err(plain)?;
+            let keys = m
+                .schedule(handle)
+                .and_then(|h| Ok(h.unmatched(effort)?))
+                .map_err(plain)?;
+            let record = Record {
+                count: keys.len() as u32,
+                ..Record::default()
+            };
+            if record.count > room {
+                return Err((Problem::Own(Own::BufferTooSmall), record));
+            }
+            m.memory.store(items, &keys).map_err(plain)?;
+            Ok(record)
+        })
+    }
+
     /// A text of a row. The count is its length even if there is no room for
     /// it. The value is 0 if the row has none, and else 1.
     pub fn calendar_text(

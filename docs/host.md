@@ -33,8 +33,8 @@ status of either.
 A batch gives the two codes as numbers. `Status::from_code` and
 `Detail::from_code` turn them back, with nothing for a number that they do not
 know, and `status_message(status, reason)` gives the displayed `Stop` of both,
-or `ok`. No row has to be asked again for its message. The bindings do not have
-these functions.
+or `ok`. No row has to be asked again for its message. The
+[Python package](../bindings/python/README.md) has `status_message`.
 
 Instants are signed Unix seconds, without leap seconds, in years 1 through
 9999. Any other number is `out-of-range`. The end of a window is an instant
@@ -156,8 +156,8 @@ and attaching the length.
 
 The handle answers as the plan of the engine does. It has every query of a
 handle but `previous`, which is `unsupported` with the reason `PreviousQuery`.
-The call is not in [the batches](#batches), the Python package or the
-WebAssembly module, and [the conformance file](testing.md#conformance-cases) has
+The call is not in [the batches](#batches). The
+[WebAssembly module](wasm.md#temporal-specs) `occura_temporal.wasm` has it, and [the conformance file](testing.md#conformance-cases) has
 no case for it. The [tests](../host/tests/temporal_spec.rs) compare it with the
 engine.
 
@@ -320,7 +320,8 @@ This is cooperative. A query that has started ends by itself, within
 `effort.row`, and so does opening a chunk, of at most 4,096 rows. `open` takes
 no flag. The call only reads it, so clear it before the call that resumes. The
 load is relaxed and orders no other memory. The result does not say why a call
-stopped, so read the flag to tell. The bindings cannot cancel.
+stopped, so read the flag to tell. In [Python](../bindings/python/README.md)
+the flag is `occura.Cancel`.
 
 **Reductions.** `best` keeps what it holds, so it can be passed on to the next
 call. For `earliest`, start with `len` 0. For `least`, start with every row

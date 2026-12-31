@@ -2,7 +2,7 @@ use crate::columns::{array, filled, groups, room, texts, Column, Cursors};
 use crate::error::raise;
 use crate::instant::read_window;
 use crate::schedule::Schedule;
-use occura_host::{After, Effort, Handle, Pairs, Status, Stop, NO_ROW};
+use occura_host::{After, Effort, Handle, Pairs, Status, Stop, ZoneCache, NO_ROW};
 use pyo3::exceptions::{PyIndexError, PyMemoryError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyRange, PyString};
@@ -38,19 +38,86 @@ pub struct Rows {
     zone: Column,
     policy: Column,
     length: Column,
+    zones: Zones,
+}
+
+/// The zones that earlier calls have loaded. Each call to the host borrows one
+/// cache mutably, so there are as many as were ever in use at one time. A cache
+/// never changes a result, and only bundled names enter it.
+#[derive(Default)]
+struct Zones(Mutex<Vec<ZoneCache>>);
+
+impl Zones {
+    fn with<T>(&self, call: impl FnOnce(&mut ZoneCache) -> T) -> T {
+        let lock = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut cache = lock().pop().unwrap_or_default();
+        let result = call(&mut cache);
+        lock().push(cache);
+        result
+    }
+}
+
+/// A flag that ends the batch calls that were given it, before their next row.
+/// Set it from another thread. It stays set.
+#[pyclass(frozen, module = "occura")]
+#[derive(Default)]
+pub struct Cancel(AtomicBool);
+
+#[pymethods]
+impl Cancel {
+    #[new]
+    fn new() -> Self {
+        Self::default()
+    }
+
+    /// End the calls that have this flag.
+    fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether `cancel` has been called.
+    #[getter]
+    fn cancelled(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+/// The flag of a call.
+fn flag<'a>(cancel: Option<&'a Bound<'_, Cancel>>) -> Option<&'a AtomicBool> {
+    cancel.map(|cancel| &cancel.get().0)
 }
 
 /// Opened schedules, one for each row, for repeated calls.
 #[pyclass(frozen, subclass, module = "occura")]
-pub struct Batch(occura_host::Batch);
+pub struct Batch(Held);
+
+/// What a batch owns. A calendar is kept whole for what it says about its rows.
+pub enum Held {
+    Rows(occura_host::Batch),
+    Calendar(Box<occura_host::Calendar>),
+}
 
 impl Batch {
-    pub fn new(batch: occura_host::Batch) -> Self {
-        Self(batch)
+    pub fn new(held: Held) -> Self {
+        Self(held)
+    }
+
+    fn batch(&self) -> &occura_host::Batch {
+        match &self.0 {
+            Held::Rows(batch) => batch,
+            Held::Calendar(calendar) => calendar.batch(),
+        }
+    }
+
+    pub fn calendar(&self) -> Option<&occura_host::Calendar> {
+        match &self.0 {
+            Held::Rows(_) => None,
+            Held::Calendar(calendar) => Some(calendar),
+        }
     }
 
     pub fn handle(&self, row: usize) -> Option<Result<&Handle, Stop>> {
-        self.0.get(row)
+        self.batch().get(row)
     }
 }
 
@@ -174,18 +241,18 @@ impl Borrowed<'_> {
 /// What a call evaluates.
 #[derive(Clone, Copy)]
 enum Source<'a> {
-    /// Only the rows that the call attempts.
-    Rows(occura_host::Rows<'a>),
+    /// Only the rows that the call attempts, and the zones loaded before.
+    Rows(occura_host::Rows<'a>, &'a Zones, Option<&'a AtomicBool>),
     /// All rows, and the first one of the call.
-    Batch(&'a occura_host::Batch, usize),
+    Batch(&'a occura_host::Batch, usize, Option<&'a AtomicBool>),
 }
 
 impl Source<'_> {
     /// What the host calls the first row of the call.
     fn base(self) -> usize {
         match self {
-            Self::Rows(_) => 0,
-            Self::Batch(_, first) => first,
+            Self::Rows(..) => 0,
+            Self::Batch(_, first, _) => first,
         }
     }
 }
@@ -197,8 +264,15 @@ macro_rules! call {
         let (base, range) = ($source.base(), $range);
         let range = base + range.start..base + range.end;
         match $source {
-            Source::Rows(rows) => rows.$method(range, $($arg),*),
-            Source::Batch(batch, _) => batch.$method(range, $($arg),*),
+            Source::Rows(rows, zones, cancel) => {
+                let rows = match cancel {
+                    Some(flag) => rows.until(flag),
+                    None => rows,
+                };
+                zones.with(|cache| rows.with_cache(cache).$method(range, $($arg),*))
+            }
+            Source::Batch(batch, _, Some(flag)) => batch.until(flag).$method(range, $($arg),*),
+            Source::Batch(batch, _, None) => batch.$method(range, $($arg),*),
         }
         .expect("columns that fit")
     }};
@@ -367,6 +441,8 @@ struct Next {
     status: Vec<u32>,
     reason: Vec<u32>,
     unix: Vec<i64>,
+    /// How many rows were attempted, from the first of the call.
+    done: usize,
 }
 
 fn next(
@@ -381,8 +457,11 @@ fn next(
         status: filled(Status::NotAttempted.code(), rows, "status")?,
         reason: filled(0, rows, "reason")?,
         unix: filled(0, rows, "unix")?,
+        done: extent.attempts,
     };
     let block = extent.block;
+    // The first row that a cancelled block did not answer.
+    let stopped = AtomicUsize::new(extent.attempts);
     let blocks = out.status[..extent.attempts]
         .chunks_mut(block)
         .zip(out.reason.chunks_mut(block))
@@ -406,10 +485,18 @@ fn next(
             };
             let effort = limit(extent.effort);
             let rest = call!(source, next(extent.block(i, len), after, effort, &mut out));
-            debug_assert_eq!(rest, None);
-            true
+            if let Some(rest) = rest {
+                stopped.fetch_min(rest - source.base(), Ordering::Relaxed);
+            }
+            rest.is_none()
         },
     )?;
+    // Later blocks can have answered rows. The results are those of the rows
+    // before the one to continue from alone.
+    out.done = stopped.into_inner();
+    out.status[out.done..].fill(Status::NotAttempted.code());
+    out.reason[out.done..].fill(0);
+    out.unix[out.done..].fill(0);
     Ok(out)
 }
 
@@ -419,7 +506,7 @@ impl Next {
             status: array(py, "I", &[&self.status], u32::to_ne_bytes)?,
             reason: array(py, "I", &[&self.reason], u32::to_ne_bytes)?,
             unix: array(py, "q", &[&self.unix], i64::to_ne_bytes)?,
-            resume: extent.resume(extent.attempts),
+            resume: extent.resume(self.done),
         })
     }
 
@@ -859,6 +946,7 @@ impl Rows {
             zone: optional("zone", zone)?,
             policy: optional("policy", policy)?,
             length: optional("length", length)?,
+            zones: Zones::default(),
         })
     }
 
@@ -870,11 +958,16 @@ impl Rows {
     /// its status.
     fn open(&self, py: Python<'_>) -> PyResult<Batch> {
         let columns = self.borrow(py, 0..self.text.len())?;
-        Ok(Batch(py.detach(|| columns.rows().open())))
+        let open = || {
+            let rows = columns.rows();
+            self.zones.with(|cache| rows.with_cache(cache).open())
+        };
+        Ok(Batch(Held::Rows(py.detach(open))))
     }
 
     /// The least occurrence of each row strictly after `after`.
-    #[pyo3(signature = (after, *, effort=100_000, call_effort=None, rows=None, threads=1))]
+    #[pyo3(signature = (after, *, effort=100_000, call_effort=None, rows=None, threads=1, cancel=None))]
+    #[allow(clippy::too_many_arguments)]
     fn next(
         &self,
         py: Python<'_>,
@@ -883,6 +976,7 @@ impl Rows {
         call_effort: Option<u64>,
         rows: Option<Bound<'_, PyAny>>,
         threads: usize,
+        cancel: Option<&Bound<'_, Cancel>>,
     ) -> PyResult<Answers> {
         let options = Options {
             effort,
@@ -892,12 +986,12 @@ impl Rows {
         };
         let extent = Extent::new(&options, self.text.len())?;
         let columns = self.borrow(py, extent.attempted())?;
-        let source = Source::Rows(columns.rows());
+        let source = Source::Rows(columns.rows(), &self.zones, flag(cancel));
         next(py, source, &extent, after)?.answers(py, &extent)
     }
 
     /// `next`, and the `most` least results in ascending order.
-    #[pyo3(signature = (after, most, *, best=None, effort=100_000, call_effort=None, rows=None, threads=1))]
+    #[pyo3(signature = (after, most, *, best=None, effort=100_000, call_effort=None, rows=None, threads=1, cancel=None))]
     #[allow(clippy::too_many_arguments)]
     fn earliest(
         &self,
@@ -909,6 +1003,7 @@ impl Rows {
         call_effort: Option<u64>,
         rows: Option<Bound<'_, PyAny>>,
         threads: usize,
+        cancel: Option<&Bound<'_, Cancel>>,
     ) -> PyResult<Reduced> {
         let options = Options {
             effort,
@@ -918,14 +1013,14 @@ impl Rows {
         };
         let extent = Extent::new(&options, self.text.len())?;
         let columns = self.borrow(py, extent.attempted())?;
-        let source = Source::Rows(columns.rows());
+        let source = Source::Rows(columns.rows(), &self.zones, flag(cancel));
         let best = best.map(Bound::get);
         earliest(py, source, &extent, after, most, best)
     }
 
     /// `next`, and the least result of each group. `group` has a number below
     /// `groups` for each row of the call.
-    #[pyo3(signature = (after, group, groups, *, best=None, effort=100_000, call_effort=None, rows=None, threads=1))]
+    #[pyo3(signature = (after, group, groups, *, best=None, effort=100_000, call_effort=None, rows=None, threads=1, cancel=None))]
     #[allow(clippy::too_many_arguments)]
     fn least(
         &self,
@@ -938,6 +1033,7 @@ impl Rows {
         call_effort: Option<u64>,
         rows: Option<Bound<'_, PyAny>>,
         threads: usize,
+        cancel: Option<&Bound<'_, Cancel>>,
     ) -> PyResult<Reduced> {
         let options = Options {
             effort,
@@ -947,7 +1043,7 @@ impl Rows {
         };
         let extent = Extent::new(&options, self.text.len())?;
         let columns = self.borrow(py, extent.attempted())?;
-        let source = Source::Rows(columns.rows());
+        let source = Source::Rows(columns.rows(), &self.zones, flag(cancel));
         let group = Groups {
             of: group,
             count: groups,
@@ -957,7 +1053,7 @@ impl Rows {
     }
 
     /// The first `max_items` occurrences of each row in `[start, end)`.
-    #[pyo3(signature = (start, end, max_items, *, max_pairs=None, effort=100_000, call_effort=None, rows=None, threads=1))]
+    #[pyo3(signature = (start, end, max_items, *, max_pairs=None, effort=100_000, call_effort=None, rows=None, threads=1, cancel=None))]
     #[allow(clippy::too_many_arguments)]
     fn due(
         &self,
@@ -970,6 +1066,7 @@ impl Rows {
         call_effort: Option<u64>,
         rows: Option<Bound<'_, PyAny>>,
         threads: usize,
+        cancel: Option<&Bound<'_, Cancel>>,
     ) -> PyResult<Due> {
         let query = query(start, end, max_items, max_pairs, effort, "max_pairs")?;
         let options = Options {
@@ -980,13 +1077,13 @@ impl Rows {
         };
         let extent = Extent::new(&options, self.text.len())?;
         let columns = self.borrow(py, extent.attempted())?;
-        let source = Source::Rows(columns.rows());
+        let source = Source::Rows(columns.rows(), &self.zones, flag(cancel));
         due(py, source, &extent, &query)
     }
 
     /// The first `max_items` occurrences of each row that overlap
     /// `[start, end)`, with their ends.
-    #[pyo3(signature = (start, end, max_items, *, max_entries=None, effort=100_000, call_effort=None, rows=None, threads=1))]
+    #[pyo3(signature = (start, end, max_items, *, max_entries=None, effort=100_000, call_effort=None, rows=None, threads=1, cancel=None))]
     #[allow(clippy::too_many_arguments)]
     fn spans(
         &self,
@@ -999,6 +1096,7 @@ impl Rows {
         call_effort: Option<u64>,
         rows: Option<Bound<'_, PyAny>>,
         threads: usize,
+        cancel: Option<&Bound<'_, Cancel>>,
     ) -> PyResult<Entries> {
         let query = query(start, end, max_items, max_entries, effort, "max_entries")?;
         let options = Options {
@@ -1009,7 +1107,7 @@ impl Rows {
         };
         let extent = Extent::new(&options, self.text.len())?;
         let columns = self.borrow(py, extent.attempted())?;
-        let source = Source::Rows(columns.rows());
+        let source = Source::Rows(columns.rows(), &self.zones, flag(cancel));
         spans(py, source, &extent, &query)
     }
 }
@@ -1017,7 +1115,7 @@ impl Rows {
 #[pymethods]
 impl Batch {
     fn __len__(&self) -> usize {
-        self.0.len()
+        self.batch().len()
     }
 
     /// The schedule of a row, which stays valid without the batch. A row that
@@ -1031,7 +1129,7 @@ impl Batch {
         match opened {
             Some(opened) => opened.map_err(|stop| raise(slf.py(), stop)),
             None => {
-                let rows = slf.get().0.len();
+                let rows = slf.get().batch().len();
                 let text = format!("row {row} is not one of the {rows} rows");
                 Err(PyIndexError::new_err(text))
             }
@@ -1039,7 +1137,8 @@ impl Batch {
     }
 
     /// The least occurrence of each row strictly after `after`.
-    #[pyo3(signature = (after, *, effort=100_000, call_effort=None, rows=None, threads=1))]
+    #[pyo3(signature = (after, *, effort=100_000, call_effort=None, rows=None, threads=1, cancel=None))]
+    #[allow(clippy::too_many_arguments)]
     fn next(
         &self,
         py: Python<'_>,
@@ -1048,6 +1147,7 @@ impl Batch {
         call_effort: Option<u64>,
         rows: Option<Bound<'_, PyAny>>,
         threads: usize,
+        cancel: Option<&Bound<'_, Cancel>>,
     ) -> PyResult<Answers> {
         let options = Options {
             effort,
@@ -1055,13 +1155,13 @@ impl Batch {
             rows,
             threads,
         };
-        let extent = Extent::new(&options, self.0.len())?;
-        let source = Source::Batch(&self.0, extent.first);
+        let extent = Extent::new(&options, self.batch().len())?;
+        let source = Source::Batch(self.batch(), extent.first, flag(cancel));
         next(py, source, &extent, after)?.answers(py, &extent)
     }
 
     /// `next`, and the `most` least results in ascending order.
-    #[pyo3(signature = (after, most, *, best=None, effort=100_000, call_effort=None, rows=None, threads=1))]
+    #[pyo3(signature = (after, most, *, best=None, effort=100_000, call_effort=None, rows=None, threads=1, cancel=None))]
     #[allow(clippy::too_many_arguments)]
     fn earliest(
         &self,
@@ -1073,6 +1173,7 @@ impl Batch {
         call_effort: Option<u64>,
         rows: Option<Bound<'_, PyAny>>,
         threads: usize,
+        cancel: Option<&Bound<'_, Cancel>>,
     ) -> PyResult<Reduced> {
         let options = Options {
             effort,
@@ -1080,15 +1181,15 @@ impl Batch {
             rows,
             threads,
         };
-        let extent = Extent::new(&options, self.0.len())?;
-        let source = Source::Batch(&self.0, extent.first);
+        let extent = Extent::new(&options, self.batch().len())?;
+        let source = Source::Batch(self.batch(), extent.first, flag(cancel));
         let best = best.map(Bound::get);
         earliest(py, source, &extent, after, most, best)
     }
 
     /// `next`, and the least result of each group. `group` has a number below
     /// `groups` for each row of the call.
-    #[pyo3(signature = (after, group, groups, *, best=None, effort=100_000, call_effort=None, rows=None, threads=1))]
+    #[pyo3(signature = (after, group, groups, *, best=None, effort=100_000, call_effort=None, rows=None, threads=1, cancel=None))]
     #[allow(clippy::too_many_arguments)]
     fn least(
         &self,
@@ -1101,6 +1202,7 @@ impl Batch {
         call_effort: Option<u64>,
         rows: Option<Bound<'_, PyAny>>,
         threads: usize,
+        cancel: Option<&Bound<'_, Cancel>>,
     ) -> PyResult<Reduced> {
         let options = Options {
             effort,
@@ -1108,8 +1210,8 @@ impl Batch {
             rows,
             threads,
         };
-        let extent = Extent::new(&options, self.0.len())?;
-        let source = Source::Batch(&self.0, extent.first);
+        let extent = Extent::new(&options, self.batch().len())?;
+        let source = Source::Batch(self.batch(), extent.first, flag(cancel));
         let group = Groups {
             of: group,
             count: groups,
@@ -1119,7 +1221,7 @@ impl Batch {
     }
 
     /// The first `max_items` occurrences of each row in `[start, end)`.
-    #[pyo3(signature = (start, end, max_items, *, max_pairs=None, effort=100_000, call_effort=None, rows=None, threads=1))]
+    #[pyo3(signature = (start, end, max_items, *, max_pairs=None, effort=100_000, call_effort=None, rows=None, threads=1, cancel=None))]
     #[allow(clippy::too_many_arguments)]
     fn due(
         &self,
@@ -1132,6 +1234,7 @@ impl Batch {
         call_effort: Option<u64>,
         rows: Option<Bound<'_, PyAny>>,
         threads: usize,
+        cancel: Option<&Bound<'_, Cancel>>,
     ) -> PyResult<Due> {
         let query = query(start, end, max_items, max_pairs, effort, "max_pairs")?;
         let options = Options {
@@ -1140,14 +1243,14 @@ impl Batch {
             rows,
             threads,
         };
-        let extent = Extent::new(&options, self.0.len())?;
-        let source = Source::Batch(&self.0, extent.first);
+        let extent = Extent::new(&options, self.batch().len())?;
+        let source = Source::Batch(self.batch(), extent.first, flag(cancel));
         due(py, source, &extent, &query)
     }
 
     /// The first `max_items` occurrences of each row that overlap
     /// `[start, end)`, with their ends.
-    #[pyo3(signature = (start, end, max_items, *, max_entries=None, effort=100_000, call_effort=None, rows=None, threads=1))]
+    #[pyo3(signature = (start, end, max_items, *, max_entries=None, effort=100_000, call_effort=None, rows=None, threads=1, cancel=None))]
     #[allow(clippy::too_many_arguments)]
     fn spans(
         &self,
@@ -1160,6 +1263,7 @@ impl Batch {
         call_effort: Option<u64>,
         rows: Option<Bound<'_, PyAny>>,
         threads: usize,
+        cancel: Option<&Bound<'_, Cancel>>,
     ) -> PyResult<Entries> {
         let query = query(start, end, max_items, max_entries, effort, "max_entries")?;
         let options = Options {
@@ -1168,8 +1272,8 @@ impl Batch {
             rows,
             threads,
         };
-        let extent = Extent::new(&options, self.0.len())?;
-        let source = Source::Batch(&self.0, extent.first);
+        let extent = Extent::new(&options, self.batch().len())?;
+        let source = Source::Batch(self.batch(), extent.first, flag(cancel));
         spans(py, source, &extent, &query)
     }
 }

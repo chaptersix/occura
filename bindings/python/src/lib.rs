@@ -11,6 +11,7 @@ mod columns;
 mod error;
 mod instant;
 mod schedule;
+mod temporal;
 
 use occura_host::Status;
 use pyo3::prelude::*;
@@ -32,6 +33,8 @@ struct Versions {
     profiles: Py<PyDict>,
     /// The profile by which `open_calendar` reads a calendar file.
     icalendar: &'static str,
+    /// The profile of `open_temporal_spec`.
+    temporal_spec: &'static str,
 }
 
 #[pymethods]
@@ -42,11 +45,12 @@ impl Versions {
             engine,
             tzdb,
             icalendar,
+            temporal_spec,
             ..
         } = self;
         Ok(format!(
             "Versions(engine='{engine}', tzdb='{tzdb}', profiles={profiles}, \
-             icalendar='{icalendar}')"
+             icalendar='{icalendar}', temporal_spec='{temporal_spec}')"
         ))
     }
 }
@@ -64,7 +68,15 @@ fn versions(py: Python<'_>) -> PyResult<Versions> {
         tzdb: versions.tzdb,
         profiles: profiles.unbind(),
         icalendar: versions.icalendar,
+        temporal_spec: versions.temporal_spec,
     })
+}
+
+/// The message of the status and reason codes of a batch row, or None for a
+/// code that this build does not know.
+#[pyfunction]
+fn status_message(status: u32, reason: u32) -> Option<String> {
+    occura_host::status_message(status, reason)
 }
 
 #[pymodule]
@@ -72,6 +84,10 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(versions, module)?)?;
     module.add_function(wrap_pyfunction!(schedule::open, module)?)?;
     module.add_function(wrap_pyfunction!(calendar::open_calendar, module)?)?;
+    module.add_function(wrap_pyfunction!(temporal::open_temporal_spec, module)?)?;
+    module.add_function(wrap_pyfunction!(status_message, module)?)?;
+    module.add_class::<temporal::TemporalCalendar>()?;
+    module.add_class::<batch::Cancel>()?;
     module.add_class::<Versions>()?;
     module.add_class::<schedule::Schedule>()?;
     module.add_class::<schedule::Page>()?;

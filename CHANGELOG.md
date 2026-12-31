@@ -12,6 +12,21 @@
 
 - `Batch.row(row)` returns the `Schedule` of one row, also of a calendar file
   (#261).
+- `open_temporal_spec` and `TemporalCalendar` open a Temporal spec, and
+  `versions()` reports `temporal_spec` (#279).
+- The batch calls take `cancel`, an `occura.Cancel` (#279).
+- `status_message`, `Schedule.unmatched` and `Calendar.zone_versions` (#279).
+- `Rows` keeps loaded time zones between calls (#279).
+
+### WebAssembly module
+
+- A third module, `occura_temporal.wasm`, opens Temporal specs from typed arrays
+  (#279).
+- `statusMessage`, and in `occura_calendar.wasm` `zoneVersions` and
+  `unmatched` (#279).
+- A batch that keeps its text keeps loaded time zones between calls (#279).
+- The gzip limits are 230,000 bytes for `occura_wasm.wasm` and 330,000 for
+  `occura_calendar.wasm`, for these calls (#279).
 
 ### Host API
 

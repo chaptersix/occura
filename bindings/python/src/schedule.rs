@@ -18,6 +18,10 @@ enum Opened {
 }
 
 impl Schedule {
+    pub fn own(handle: Handle) -> Self {
+        Self(Opened::Own(handle))
+    }
+
     /// The schedule of a row of a batch, or why it could not be opened. `None`
     /// past the last row.
     pub fn row(batch: &Bound<'_, Batch>, row: usize) -> Option<Result<Self, Stop>> {
@@ -244,6 +248,14 @@ impl Schedule {
         let (start, form) = read(start)?;
         let end = query(py, effort, || self.handle().end_of(start, effort))?;
         end.map(|end| form.write(py, end)).transpose()
+    }
+
+    /// The keys of the changed instances that no rule contains, in ascending
+    /// order, as ints of Unix seconds. Only a row of a calendar file has any.
+    #[pyo3(signature = (*, effort=100_000))]
+    fn unmatched(&self, py: Python<'_>, effort: u32) -> PyResult<Py<PyTuple>> {
+        let keys = query(py, effort, || self.handle().unmatched(effort))?;
+        Ok(PyTuple::new(py, keys)?.unbind())
     }
 
     /// The first `max_items` occurrences that overlap `[start, end)`: every

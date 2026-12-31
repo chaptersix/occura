@@ -81,6 +81,8 @@ export interface Versions {
   profiles: Record<string, string>;
   /** That by which calendar files are read. Only `occura_calendar.wasm` has it. */
   icalendar?: string;
+  /** That of Temporal specs. Only `occura_temporal.wasm` has it. */
+  temporal_spec?: string;
 }
 
 /** One value for every row, or one per row. */
@@ -156,6 +158,9 @@ interface Exports {
   occura_free(address: Address): number;
   occura_message(text: Address, room: number, out: Address): number;
   occura_versions(text: Address, room: number, out: Address): number;
+  occura_status_message(
+    status: number, reason: number, text: Address, room: number, out: Address,
+  ): number;
   occura_open(
     format: Address, formatLen: number, text: Address, textLen: number,
     start: Address, startLen: number, zone: Address, zoneLen: number,
@@ -403,6 +408,18 @@ export class Occura {
   /** The versions that the answers depend on. */
   versions(): Versions {
     return this.core.versions();
+  }
+
+  /**
+   * The message of the `status` and `reason` of a batch row, or null for a code
+   * that this build does not know.
+   */
+  statusMessage(status: number, reason: number): string | null {
+    const { core } = this;
+    const [s, r] = [u32(status, "status"), u32(reason, "reason")];
+    const text = core.text((address, room) =>
+      core.wasm.occura_status_message(s, r, address, room, core.out));
+    return text === "" ? null : text;
   }
 
   /** The size of the module's memory, which grows as needed and never shrinks. */
