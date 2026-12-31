@@ -204,6 +204,7 @@ env = { PROPTEST_CASES = "{{ vars.sweep_cases }}", OCCURA_SAMPLE = "{{ config_ro
 run = [
   "cargo test --locked --profile sweep --lib all_signed_week_numbers -- --ignored",
   "cargo test --locked --profile sweep --lib every_product_rank_and_width -- --ignored",
+  "cargo test --locked --profile sweep --lib date_selection_matches_model_over_gregorian_cycle -- --ignored",
   "cargo test --locked --profile sweep --all-features --lib one_change -- --ignored",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test cron -- --include-ignored",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test ical_sweep -- --include-ignored",

@@ -92,10 +92,29 @@ results. It exercises a subset of selector combinations.
 ordinal weekday probes and inherited DTSTART fields together implement
 `Candidates.dates` in the mathematical model for each civil day. Counting
 equal weekdays in either direction independently justifies division by seven.
-The model assumes explicit zero ordinals have been rejected. The Rust link
-remains open for integer conversions, sorted selector construction and the
-control flow of `RRule::selects`. Lookup assumes standard membership
-and binary search contracts on the appropriate tables.
+The model assumes explicit zero ordinals have been rejected. Lookup assumes
+standard membership and binary search contracts on the appropriate tables.
+
+### The compiled date predicate
+
+A [sweep](../src/recurrence/selects_tests.rs) compares the compiled
+`RRule::selects` with a Rust transcription of `DateSelection.test` on all
+146,097 days of the Gregorian cycle. The rules are every frequency with
+every accepted choice of date parts, from two lists for each of BYMONTH,
+BYMONTHDAY, BYYEARDAY and BYWEEKNO and four for BYDAY, with all seven week
+starts where BYWEEKNO is present. Rules that inherit from DTSTART are
+checked against ten anchors. The model walks its own calendar.
+
+```sh
+cargo test --locked --profile sweep --lib date_selection_matches_model_over_gregorian_cycle -- --ignored
+```
+
+This retires the obligation to tie the control flow and integer
+conversions of `selects` to the lookup model for these lists. It is a
+finite comparison, not a proof. Other selector lists, the sorted
+construction of lists from text and dates after year 400, which rest on
+the calendar repeating, remain open. The transcription is matched to Lean
+by hand.
 
 For rules without BY selectors, [Ranked.plain_date_selection](../formal/Ranked.lean)
 reduces the date predicate to four cases. SECONDLY through DAILY accept
@@ -248,8 +267,8 @@ cargo test --locked --lib date_probe_equivalence
 
 The native test compares six parsed rules with reduced lists on every date
 in years 1–28, keeping one nonmatching entry when a nonempty list misses
-every probe. Equivalence of this reduction to the compiled `RRule::selects`
-is not proved.
+every probe. That the compiled `RRule::selects` depends on arbitrary
+lists only through these probes is not proved.
 
 [Denotation](../formal/Denotation.lean) starts with complete periods of
 ordered, distinct local ticks after the other BY selectors. Positions
