@@ -2,6 +2,7 @@
 /design/target/
 /fuzz/target/
 /host/target/
+/arrow/target/
 /bindings/python/target/
 /fuzz/artifacts/
 /fuzz/corpus/
