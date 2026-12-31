@@ -173,7 +173,9 @@ fn set(values: &[i64]) -> Cow<'_, [i64]> {
 /// written alike and their ends are equal date-times or equal lengths. A value in
 /// UTC and one with a TZID are unequal. Schedules with the same occurrences but different parts,
 /// such as an EXDATE that excludes nothing, or a DTEND in place of a DURATION
-/// of the same length, are unequal. TZID names are compared as written.
+/// of the same length, are unequal. TZID names are compared as written. Use
+/// equality to see whether a schedule changed, not to find schedules that
+/// behave alike.
 impl PartialEq for Schedule {
     fn eq(&self, other: &Self) -> bool {
         let Self {
