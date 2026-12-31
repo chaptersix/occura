@@ -165,7 +165,10 @@ impl RRule {
 
 /// Equal rules have the same FREQ, INTERVAL, COUNT, UNTIL, WKST and BY
 /// values. Order, case, repeats, signs and written defaults do not matter.
-/// Rules that select the same instants through different parts are unequal.
+/// Rules that select the same instants through different parts are unequal, so
+/// do not group rules by equality to find those that behave alike. With a
+/// DTSTART on a Monday, `FREQ=WEEKLY` and `FREQ=WEEKLY;BYDAY=MO` are one such
+/// pair.
 ///
 /// A rule taken from a DATE schedule compares without the clock parts that
 /// DATE ignores. Binding a clone of it to a date-time start restores them

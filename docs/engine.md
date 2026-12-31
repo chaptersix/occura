@@ -66,7 +66,12 @@ parser's errors. Two limits are its own: an empty list omits the part, and a
 TZID that holds a double quote or a line feed is refused with
 `Reason::Tzid`. The `source` of a built value is the written text.
 
-`Eq` and `Hash` cover the validated parts and not the source text:
+`Eq` and `Hash` cover the validated parts and not the source text. Equal means
+written with the same parts, not selecting the same occurrences. Use it to see
+whether a value changed. Do not use it to find values that behave alike: with a
+DTSTART on a Monday, `FREQ=WEEKLY` and `FREQ=WEEKLY;BYDAY=MO` select the same
+instants and are unequal. A test that compares occurrences over one window says
+nothing about the instants outside it.
 
 * Order, case, repeated list values, signs, folding and written defaults
   such as `INTERVAL=1` or `WKST=MO` do not matter. RDATE and EXDATE values
