@@ -129,7 +129,7 @@ unpublished crate with one entry point for every text format, another for
 calendar files and flat status codes. Among the bindings are
 [two WebAssembly modules](docs/wasm.md) with a TypeScript wrapper, the second
 of which also opens calendar files, and
-[a Python package](bindings/python/README.md). Neither is published.
+[a Python package](bindings/python/README.md) and [a Go package](bindings/go/README.md). None is published.
 A scheduler that stores the next time of each schedule can follow
 [the stored index recipe](docs/stored-index.md).
 See [performance measurements](docs/performance.md) for query latency,
