@@ -33,7 +33,7 @@ cargo.binstall = false
 
 [tasks.check]
 description = "Formatting, lints, tests and packaging"
-run = [{ task = "crate" }, { task = "design" }, { task = "bindings" }]
+run = [{ task = "crate" }, { task = "design" }, { task = "bindings" }, { task = "arrow" }]
 
 [tasks.rust-version]
 description = "The Rust that the tasks use"
@@ -60,7 +60,7 @@ run = [{ task = "host" }, { task = "wasm" }, { task = "wasm-demo" }]
 
 [tasks.short]
 description = "Checks too short for a CI job each"
-run = [{ task = "bindings" }, { task = "bench" }, { task = "msrv" }, { task = "no-std" }, { task = "verus" }]
+run = [{ task = "bindings" }, { task = "arrow" }, { task = "bench" }, { task = "msrv" }, { task = "no-std" }, { task = "verus" }]
 
 [tasks.fmt]
 description = "Check formatting"
@@ -68,6 +68,7 @@ run = [
   "cargo fmt --check",
   "cargo fmt --manifest-path design/Cargo.toml --check",
   "cargo fmt --manifest-path host/Cargo.toml --check",
+  "cargo fmt --manifest-path arrow/Cargo.toml --check",
   "cargo fmt --manifest-path bindings/python/Cargo.toml --check",
   "cargo fmt --manifest-path bindings/wasm/Cargo.toml --check",
   "cargo fmt --manifest-path design/comparisons/ends/ical-rs/Cargo.toml --check",
@@ -87,6 +88,7 @@ run = [
   "cargo clippy --manifest-path design/Cargo.toml --locked --test ical_sweep -- -D warnings",
   "cargo clippy --manifest-path host/Cargo.toml --locked --all-targets -- -D warnings",
   "cargo clippy --manifest-path host/Cargo.toml --locked --all-targets --no-default-features -- -D warnings",
+  "cargo clippy --manifest-path arrow/Cargo.toml --locked --all-targets -- -D warnings",
   "cargo clippy --manifest-path bindings/python/Cargo.toml --locked -- -D warnings",
   "cargo clippy --manifest-path bindings/wasm/Cargo.toml --locked --all-targets -- -D warnings",
   "cargo clippy --manifest-path bindings/wasm/Cargo.toml --locked --all-targets --features calendar -- -D warnings",
@@ -112,6 +114,10 @@ run = [
   "cargo test --manifest-path host/Cargo.toml --locked --no-default-features --lib",
   "cargo run --manifest-path host/Cargo.toml --locked --example stored_index",
 ]
+
+[tasks.arrow]
+description = "The Arrow adapter: conformance cases and rows against the host API"
+run = "cargo test --manifest-path arrow/Cargo.toml --locked"
 
 [tasks.wasm-build]
 description = "Build the WebAssembly module and its TypeScript wrapper"

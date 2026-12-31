@@ -659,6 +659,9 @@ any change to an expected value is reported. `spans` has no batch call: the
 [batch tests](../host/tests/batch.rs) compare `spans` of a batch with the single
 calls.
 
+The [Arrow adapter](../arrow/README.md) runs every list and leaves out, by name,
+the calls that it does not have.
+
 [The Python package](../bindings/python/README.md) and the
 [WebAssembly binding](wasm.md) run `spans` and pass `length` in `cases` and
 `batches`. The Python package and the second WebAssembly module also run `calendars`. Their runners fail on a list that they do not know.

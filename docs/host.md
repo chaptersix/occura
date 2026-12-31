@@ -41,6 +41,9 @@ Instants are signed Unix seconds, without leap seconds, in years 1 through
 too, so no window contains the last second of year 9999. `next` and `matches`
 do reach it.
 
+Columnar engines share [`occura-arrow`](../arrow/README.md), which gives the
+batch calls over Arrow arrays.
+
 ## Opening a schedule
 
 A handle owns copies of what it needs, so the arguments can be freed. It is
