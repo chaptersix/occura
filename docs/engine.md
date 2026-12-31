@@ -114,7 +114,11 @@ Use `compile()` for UTC. For local times supply `compile_in(zone, policy)`.
 If [the DTEND has another zone](rfc5545.md#an-end-in-another-zone), which
 `Schedule::end_zone` names, supply both to `compile_zones(&zones, policy)`.
 A Zone owns a sorted table of UTC transitions, a name, a version and
-an initial offset. The caller guarantees full coverage. Require offsets
+an initial offset. The caller guarantees full coverage, and `Zone::new` cannot
+check it: a table states no range that it covers, so one that lacks a change
+looks like a zone that did not change then. Queries on such a table give no
+error. They read the initial offset before the first transition and the offset
+of the last one after it, and can return wrong instants. Require offsets
 strictly within ±24 hours, no more than 65,536 transitions and at least
 48 hours between changes for this table adapter.
 
