@@ -15,6 +15,8 @@ mod preview;
 pub use preview::{LocalDateTime, LocalMapping, OffsetChange, Preview, Resolution, ZonedTime};
 mod rule;
 mod rule_api;
+#[cfg(test)]
+mod selects_tests;
 pub use rule_api::{ByDay, Frequency, RRuleBuilder, Until};
 mod schedule_api;
 pub use calendar::Instant;

@@ -50,5 +50,7 @@ make a proof pass, and keep ordinary tests. Approved Verus kernels (#264):
   `month`, `month_start`, `Grid::dense_hit`, `Field::take`, `Field::len`,
   `position_rank`
 * `spans.rs`: overlap search lower-bound arithmetic
+* `rule.rs`: `RRule::selects`, `week_numbers`, `week_start`, `first_week` and
+  the `sorted_contains` search helper (#304)
 
 Adding any other function to Verus requires explicit user approval.

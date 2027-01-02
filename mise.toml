@@ -204,6 +204,7 @@ env = { PROPTEST_CASES = "{{ vars.sweep_cases }}", OCCURA_SAMPLE = "{{ config_ro
 run = [
   "cargo test --locked --profile sweep --lib all_signed_week_numbers -- --ignored",
   "cargo test --locked --profile sweep --lib every_product_rank_and_width -- --ignored",
+  "cargo test --locked --profile sweep --lib date_selection_matches_model_over_gregorian_cycle -- --ignored",
   "cargo test --locked --profile sweep --all-features --lib one_change -- --ignored",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test cron -- --include-ignored",
   "cargo test --profile sweep --manifest-path design/Cargo.toml --locked --test ical_sweep -- --include-ignored",
@@ -302,7 +303,7 @@ checksum = "sha256:168e74a381e01c4d6d322f04dc72ab08fec416cbfb3aaa7805f209231f61a
 # Without the iana feature the run needs no dependencies. The macOS build
 # is pinned but has not been run. See docs/verification.md.
 [tasks.verus]
-description = "Verify with Verus: the calendar, period selection, the one-change successor, DST resolution, table lookup and the overlap search bound"
+description = "Verify with Verus: the calendar, date and period selection, the one-change successor, DST resolution, table lookup and the overlap search bound"
 run = "verus src/lib.rs --crate-type lib --crate-name occura --edition 2021 --cfg 'feature=\"recurrence\"' --no-cheating"
 
 [tasks.verus.tools]
